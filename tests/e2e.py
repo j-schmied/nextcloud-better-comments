@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""End-to-end test against the dev instance: docker compose up -d && python3 tests/e2e.py
+
+Resets the webhook settings of that instance and leaves its test files behind.
+"""
+import base64
+import http.cookiejar
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HOST = f"http://localhost:{os.environ.get('PORT', '8088')}"
+BASE = HOST + "/index.php"
+APP = "/apps/better_comments"
+ADMIN = "Basic " + base64.b64encode(b"admin:admin").decode()
+RUN = f"e2e-{int(time.time())}"
+
+
+def docker(*command, user="www-data", detach=False):
+    flags = ["-d"] if detach else ["-T"]
+    return subprocess.run(["docker", "compose", "exec", *flags, "-u", user, "nextcloud", *command],
+                          check=True, capture_output=True, text=True).stdout
+
+
+def occ(*args):
+    return docker("php", "occ", *args)
+
+
+def http_call(method, url, body=None, headers=None, opener=urllib.request):
+    data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data, {"Content-Type": "application/json", "Accept": "application/json",
+                                                 **(headers or {})}, method=method)
+    try:
+        with (opener.open if opener is not urllib.request else opener.urlopen)(request) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+
+
+class Browser:
+    """A session with cookies and CSRF token"""
+
+    def __init__(self, user=None, password=None):
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        if user:
+            self.form("/login", user=user, password=password)
+
+    def token(self):
+        return json.loads(http_call("GET", BASE + "/csrftoken", opener=self.opener)[1])["token"]
+
+    def form(self, path, **fields):
+        body = urllib.parse.urlencode({"requesttoken": self.token(), **fields}).encode()
+        return http_call("POST", BASE + path, body, {"Content-Type": "application/x-www-form-urlencoded",
+                                                      "Origin": HOST}, self.opener)
+
+    def call(self, method, path, body=None):
+        status, content = http_call(method, BASE + APP + path, body, {"requesttoken": self.token()}, self.opener)
+        return status, json.loads(content) if content[:1] in (b"{", b"[") else None
+
+
+def upload(user, path, content=b"x", method="PUT"):
+    auth = "Basic " + base64.b64encode(f"{user}:{user if user == 'admin' else PASSWORD}".encode()).decode()
+    status, body = http_call(method, f"{HOST}/remote.php/dav/files/{user}/{path}", content, {"Authorization": auth})
+    assert status in (201, 204), (status, body)
+
+
+def share(path, **options):
+    status, body = http_call("POST", HOST + "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+                             {"path": path, "shareType": 3, **options}, {"Authorization": ADMIN, "OCS-APIRequest": "true"})
+    assert status == 200, body
+    return json.loads(body)["ocs"]["data"]["token"]
+
+
+def check(label, actual, expected):
+    assert actual == expected, f"{label}: expected {expected!r}, got {actual!r}"
+    print("ok  ", label)
+
+
+def query(path):
+    return "/comments?path=" + urllib.parse.quote(path)
+
+
+def received():
+    return [json.loads(line) for line in docker("sh", "-c", "cat /tmp/hooks 2>/dev/null || true").splitlines()]
+
+
+print(docker("php", "custom_apps/better_comments/tests/message.php").strip())
+
+# A second account that must not see the admin's files
+PASSWORD = "Rv7-" + RUN
+subprocess.run(["docker", "compose", "exec", "-T", "-u", "www-data", "-e", "OC_PASS=" + PASSWORD, "nextcloud",
+                "php", "occ", "user:add", "--password-from-env", RUN], check=True, capture_output=True)
+
+# Webhook receiver inside the container
+occ("config:system:set", "allow_local_remote_servers", "--value=true", "--type=boolean")
+docker("sh", "-c", "rm -f /tmp/hooks; echo '<?php file_put_contents(\"/tmp/hooks\", file_get_contents(\"php://input\") . \"\\n\", FILE_APPEND);' > /tmp/hook.php")
+docker("sh", "-c", "php -S 127.0.0.1:9999 /tmp/hook.php || true", detach=True)
+occ("config:app:set", "better_comments", "webhook_urls", "--value=http://127.0.0.1:9999/a http://127.0.0.1:9998/dead")
+
+upload("admin", RUN, None, "MKCOL")
+for name in ("clip.mp4", "song.mp3", "photo.png", "notes.txt"):
+    upload("admin", f"{RUN}/{name}")
+upload("admin", f"{RUN}-private.mp4")
+
+admin, other, guest = Browser("admin", "admin"), Browser(RUN, PASSWORD), Browser()
+clip = f"/{RUN}/clip.mp4"
+
+# Accounts
+check("text file has no review", admin.call("GET", query(f"/{RUN}/notes.txt"))[0], 404)
+check("other account has no access", other.call("GET", query(clip))[0], 404)
+check("guest has no access without link", guest.call("GET", query(clip))[0], 401)
+check("comment on video", admin.call("POST", "/comments", {"path": clip, "text": "Logo missing", "position": 83})[0], 201)
+check("empty comment", admin.call("POST", "/comments", {"path": clip, "text": " "})[0], 400)
+check("too long comment", admin.call("POST", "/comments", {"path": clip, "text": "x" * 1001})[0], 400)
+admin.call("POST", "/comments", {"path": f"/{RUN}/photo.png", "text": "[1:05] nice", "position": 9})
+data = admin.call("GET", query(f"/{RUN}/photo.png"))[1]
+check("image has no position", (data["timed"], data["comments"][0]["position"], data["comments"][0]["text"]), (False, None, "[1:05] nice"))
+
+# A native comment from the sidebar: internal, and must stay so
+file_id = re.search(rb"fileid>(\d+)<", http_call("PROPFIND", f"{HOST}/remote.php/dav/files/admin{clip}",
+    b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>',
+    {"Authorization": ADMIN, "Content-Type": "application/xml"})[1])[1].decode()
+check("native comment", http_call("POST", f"{HOST}/remote.php/dav/comments/files/{file_id}",
+    {"actorType": "users", "verb": "comment", "message": "[0:10] internal"}, {"Authorization": ADMIN})[0], 201)
+data = admin.call("GET", query(clip))[1]
+check("sorted by position, native included", [(c["position"], c["text"]) for c in data["comments"]], [(10, "internal"), (83, "Logo missing")])
+
+# Public links
+folder = share(f"/{RUN}")
+check("guest sees review comments only", [c["text"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]], ["Logo missing"])
+check("guest needs a name", guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": "hi", "position": 5})[0], 400)
+check("guest comments", guest.call("POST", f"/s/{folder}/comments", {"path": "/song.mp3", "text": "Too loud", "name": "Jane\nDoe", "position": 3661})[0], 201)
+comment = guest.call("GET", f"/s/{folder}" + query("/song.mp3"))[1]["comments"][0]
+check("guest comment", (comment["author"], comment["guest"], comment["text"], comment["timecode"], comment["canDelete"]), ("Jane Doe", True, "Too loud", "1:01:01", False))
+check("guest cannot leave the share", guest.call("GET", f"/s/{folder}" + query(f"/../{RUN}-private.mp4"))[0], 404)
+check("unknown token", guest.call("GET", "/s/doesnotexist" + query("/clip.mp4"))[0], 404)
+single = share(clip)
+check("single file link", guest.call("GET", f"/s/{single}" + query("/"))[1]["timed"], True)
+secret = share(clip, password="Correct-Horse-9-" + RUN)
+check("password required", guest.call("GET", f"/s/{secret}" + query("/"))[0], 404)
+guest.form(f"/s/{secret}/authenticate/showShare", password="Correct-Horse-9-" + RUN, sharingToken=secret, sharingType="3")
+check("password entered", guest.call("GET", f"/s/{secret}" + query("/"))[0], 200)
+drop = share(f"/{RUN}", permissions=4)
+check("file drop reveals nothing", guest.call("GET", f"/s/{drop}" + query("/clip.mp4"))[0], 404)
+check("no CSRF token", http_call("POST", f"{BASE}{APP}/s/{folder}/comments", {"path": "/clip.mp4", "text": "x", "name": "x"})[0], 412)
+
+# Deleting
+own = data["comments"][1]["id"]
+check("others cannot delete", other.call("DELETE", f"/comments/{own}")[0], 404)
+check("author deletes", admin.call("DELETE", f"/comments/{own}")[0], 200)
+check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comment['id']}")[0], 200)
+
+# Webhooks
+hooks = {hook["comment"]: hook for hook in received()}
+check("one webhook per comment, native too", sorted(hooks), ["Logo missing", "Too loud", "[1:05] nice", "internal"])
+hook = hooks["Too loud"]
+check("webhook payload", {k: hook[k] for k in ("event", "author", "guest", "fileName", "position", "positionSeconds")},
+      {"event": "comment.created", "author": "Jane Doe", "guest": True, "fileName": "song.mp3", "position": "1:01:01", "positionSeconds": 3661})
+check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
+check("failed deliveries are queued", occ("background-job:list", "--class", r"OCA\BetterComments\BackgroundJob\RetryWebhook", "--output=json").count("RetryWebhook") >= 4, True)
+
+# Rate limit last, it blocks this address for a minute
+statuses = [guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": str(i), "name": "Spam"})[0] for i in range(12)]
+check("guests are rate limited", statuses[-1], 429)
+
+occ("config:app:delete", "better_comments", "webhook_urls")
+docker("pkill", "-f", "127.0.0.1:9999")
+print("all ok")

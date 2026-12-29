@@ -1,0 +1,264 @@
+/**
+ * Adds a review button and panel to the Nextcloud Viewer.
+ * Plain script on purpose: there is no build step.
+ */
+(function() {
+	'use strict'
+
+	const APP = 'better_comments'
+	const NAME_KEY = APP + '.guestName'
+	const ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M4 3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4v3l4.5-3H20a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H4zm3 5h10v2H7V8zm0 4h7v2H7v-2z"/></svg>'
+
+	const viewer = window.OCA?.Viewer
+	if (!viewer) {
+		return
+	}
+
+	const shareToken = window.OCP.InitialState.loadState('files_sharing', 'sharingToken', null)
+	const baseUrl = OC.generateUrl(shareToken ? '/apps/{app}/s/{shareToken}/comments' : '/apps/{app}/comments', { app: APP, shareToken })
+
+	/** The review of the file currently shown, replaced whenever the Viewer shows another one */
+	let review = null
+
+	// The Viewer has no events for "file shown", but all callers go through open()
+	const open = viewer.open
+	viewer.open = function(options = {}) {
+		const showAfter = (callback) => (fileInfo) => {
+			callback?.(fileInfo)
+			show(fileInfo.filename)
+		}
+		open.call(this, { ...options, onPrev: showAfter(options.onPrev), onNext: showAfter(options.onNext) })
+		if (!this.el) {
+			show(options.path ?? options.fileInfo.filename)
+		}
+	}
+
+	async function request(method, url, body) {
+		const response = await fetch(url, {
+			method,
+			headers: { requesttoken: OC.requestToken, Accept: 'application/json', 'Content-Type': 'application/json' },
+			body: body && JSON.stringify(body),
+		})
+		if (!response.ok) {
+			throw Object.assign(new Error(response.statusText), { status: response.status })
+		}
+		return response.json()
+	}
+
+	/** The Viewer loads its dialog lazily */
+	async function viewerDialog() {
+		for (let i = 0; i < 100; i++) {
+			const dialog = document.querySelector('#viewer.modal-mask')
+			if (dialog) {
+				return dialog
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100))
+		}
+		throw new Error('Viewer did not open')
+	}
+
+	async function show(path) {
+		const keepOpen = review?.root.isConnected && !review.panel.hidden
+		review?.root.remove()
+		const current = review = createReview(path)
+		try {
+			await current.load()
+			const dialog = await viewerDialog()
+			if (review === current) {
+				dialog.append(current.root)
+				current.toggle(Boolean(keepOpen), false)
+			}
+		} catch (error) {
+			// Not a media file, or no access to its comments: no button
+			console.debug('[' + APP + '] no review for this file', error)
+		}
+	}
+
+	function el(tag, props = {}, ...children) {
+		const node = Object.assign(document.createElement(tag), props)
+		node.append(...children)
+		return node
+	}
+
+	function timecode(seconds) {
+		const pad = (n) => String(n).padStart(2, '0')
+		const hours = Math.floor(seconds / 3600)
+		return (hours ? hours + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60)
+	}
+
+	function createReview(path) {
+		let timed = false
+
+		const media = () => document.querySelector('#viewer .viewer__file--active :is(video, audio), #viewer :is(video, audio).viewer__file--active')
+		const position = () => Math.floor(media()?.currentTime ?? 0)
+
+		const count = el('span', { className: 'better-comments__count' })
+		const button = el('button', { type: 'button', className: 'better-comments__button', innerHTML: ICON })
+		button.append(count)
+
+		const list = el('ul', { className: 'better-comments__list' })
+		const error = el('p', { className: 'better-comments__error', role: 'alert', hidden: true })
+		const name = el('input', {
+			type: 'text',
+			maxLength: 64,
+			required: true,
+			autocomplete: 'name',
+			placeholder: t(APP, 'Your name'),
+			ariaLabel: t(APP, 'Your name'),
+			value: localStorage.getItem(NAME_KEY) ?? '',
+		})
+		const text = el('textarea', {
+			rows: 3,
+			maxLength: 900,
+			required: true,
+			placeholder: t(APP, 'Write a comment …'),
+			ariaLabel: t(APP, 'Write a comment …'),
+		})
+		const time = el('span', { className: 'better-comments__time', hidden: true })
+		const submit = el('button', { type: 'submit', className: 'primary', textContent: t(APP, 'Send') })
+		const form = el('form', { className: 'better-comments__form' },
+			name,
+			text,
+			error,
+			el('div', { className: 'better-comments__actions' }, time, submit),
+			el('p', { className: 'better-comments__hint', textContent: t(APP, 'Visible to everyone with access to this file, including visitors of public links.') }),
+		)
+		const close = el('button', { type: 'button', className: 'better-comments__close', textContent: '×', ariaLabel: t(APP, 'Close comments') })
+		const panel = el('section', { id: 'better-comments-panel', className: 'better-comments__panel', hidden: true, ariaLabel: t(APP, 'Comments') },
+			el('header', {}, el('h2', { textContent: t(APP, 'Comments') }), close),
+			list,
+			form,
+		)
+		const root = el('div', { className: 'better-comments' }, panel, button)
+		button.setAttribute('aria-controls', panel.id)
+
+		function toggle(visible, focus = true) {
+			panel.hidden = !visible
+			button.setAttribute('aria-expanded', String(visible))
+			showTime()
+			// The Viewer sizes media with JavaScript
+			window.dispatchEvent(new Event('resize'))
+			if (focus) {
+				(visible ? (name.isConnected && !name.value ? name : text) : button).focus()
+			}
+		}
+
+		function showTime() {
+			time.textContent = timecode(position())
+		}
+
+		function showError(message) {
+			error.textContent = message
+			error.hidden = !message
+		}
+
+		function renderComment(comment) {
+			const meta = el('div', { className: 'better-comments__meta' },
+				el('strong', { textContent: comment.author }),
+				comment.guest ? el('span', { textContent: t(APP, 'Guest') }) : '',
+				el('time', {
+					dateTime: comment.createdAt,
+					textContent: new Date(comment.createdAt).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }),
+				}),
+			)
+			const item = el('li', {}, meta)
+			if (comment.position !== null) {
+				const jump = el('button', {
+					type: 'button',
+					className: 'better-comments__time',
+					textContent: comment.timecode,
+					title: t(APP, 'Jump to this position'),
+				})
+				jump.addEventListener('click', () => {
+					const player = media()
+					if (player) {
+						player.pause()
+						player.currentTime = comment.position
+					}
+				})
+				item.append(jump)
+			}
+			item.append(el('p', { textContent: comment.text }))
+			if (comment.canDelete) {
+				const remove = el('button', { type: 'button', className: 'better-comments__delete', textContent: t(APP, 'Delete') })
+				remove.addEventListener('click', async () => {
+					if (!window.confirm(t(APP, 'Delete this comment?'))) {
+						return
+					}
+					try {
+						await request('DELETE', baseUrl + '/' + comment.id)
+						await load()
+						showError('')
+					} catch {
+						showError(t(APP, 'The comment could not be deleted.'))
+					}
+				})
+				item.append(remove)
+			}
+			return item
+		}
+
+		async function load() {
+			const data = await request('GET', baseUrl + '?path=' + encodeURIComponent(path))
+			timed = data.timed
+			time.hidden = !timed
+			if (data.me !== null) {
+				name.remove()
+			}
+			list.replaceChildren(...data.comments.map(renderComment))
+			if (!data.comments.length) {
+				list.append(el('li', { className: 'better-comments__empty', textContent: t(APP, 'No comments yet') }))
+			}
+			count.textContent = data.comments.length || ''
+			button.ariaLabel = n(APP, '%n comment', '%n comments', data.comments.length)
+			button.title = t(APP, 'Comments')
+		}
+
+		button.addEventListener('click', () => toggle(panel.hidden))
+		close.addEventListener('click', () => toggle(false))
+		// Freeze the position the comment is about
+		text.addEventListener('focus', () => timed && media()?.pause())
+
+		form.addEventListener('submit', async (event) => {
+			event.preventDefault()
+			submit.disabled = true
+			showError('')
+			try {
+				await request('POST', baseUrl, {
+					path,
+					text: text.value,
+					position: timed ? position() : null,
+					...(name.isConnected && { name: name.value }),
+				})
+				if (name.isConnected) {
+					localStorage.setItem(NAME_KEY, name.value)
+				}
+				text.value = ''
+				await load()
+			} catch (failure) {
+				showError(failure.status === 429
+					? t(APP, 'Too many comments in a short time. Please wait a minute.')
+					: t(APP, 'The comment could not be saved.'))
+			} finally {
+				submit.disabled = false
+			}
+		})
+
+		// The Viewer reacts to arrow keys, Delete (deletes the file!) and swipes
+		for (const type of ['keydown', 'keyup', 'touchstart', 'touchmove', 'touchend', 'pointerdown', 'mousedown', 'wheel']) {
+			root.addEventListener(type, (event) => event.stopPropagation())
+		}
+		root.addEventListener('keydown', (event) => {
+			if (event.key === 'Escape' && !panel.hidden) {
+				toggle(false)
+			}
+		})
+
+		return { root, panel, load, toggle, showTime }
+	}
+
+	// Media events do not bubble, but they can be captured
+	for (const type of ['timeupdate', 'seeking']) {
+		document.addEventListener(type, () => review?.showTime(), true)
+	}
+})()

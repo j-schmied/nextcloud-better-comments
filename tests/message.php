@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+use OCA\BetterComments\Service\Message;
+
+require __DIR__ . '/../lib/Service/Message.php';
+
+function same(mixed $expected, mixed $actual): void {
+	if ($expected !== $actual) {
+		throw new Exception('Expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
+	}
+}
+
+same('00:00', Message::timecode(0));
+same('01:23', Message::timecode(83));
+same('1:01:01', Message::timecode(3661));
+
+foreach ([[null, null], [0, null], [83, 'Jane'], [3661, 'Jane'], [null, 'Jane']] as [$position, $guest]) {
+	$message = Message::build("Too [dark]\nhere", $position, $guest);
+	same(['text' => "Too [dark]\nhere", 'position' => $position], Message::parse($message, $guest, true));
+}
+
+// Typed by hand in the native sidebar
+same(['text' => 'cut', 'position' => 65], Message::parse('[1:05] cut', null, true));
+// Images have no timeline
+same(['text' => '[1:05] cut', 'position' => null], Message::parse('[1:05] cut', null, false));
+// Only the real guest name is stripped
+same(['text' => 'Bob (guest): hi', 'position' => null], Message::parse('Bob (guest): hi', null, true));
+
+echo "message ok\n";

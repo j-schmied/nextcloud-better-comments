@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>better_comments</id>
+	<name>Better Comments</name>
+	<name lang="de">Better Comments</name>
+	<summary>Review comments for images, videos and audio, with timecodes, guests and webhooks</summary>
+	<summary lang="de">Review-Kommentare für Bilder, Videos und Audio, mit Zeitstempeln, Gästen und Webhooks</summary>
+	<description><![CDATA[Adds a review panel to the Nextcloud Viewer.
+
+- Comment on images, videos and audio files
+- Video and audio comments carry the exact position (minute:second), click it to jump there
+- Visitors of public share links can comment without an account
+- Webhooks: every new comment can trigger an HTTP POST with JSON]]></description>
+	<description lang="de"><![CDATA[Ergänzt den Nextcloud Viewer um ein Review-Panel.
+
+- Bilder, Videos und Audiodateien kommentieren
+- Video- und Audio-Kommentare enthalten die genaue Stelle (Minute:Sekunde), ein Klick springt dorthin
+- Besucher öffentlicher Freigabelinks können ohne Konto kommentieren
+- Webhooks: Jeder neue Kommentar kann einen HTTP POST mit JSON auslösen]]></description>
+	<version>0.1.0</version>
+	<licence>agpl</licence>
+	<author>Jannik Schmied</author>
+	<namespace>BetterComments</namespace>
+	<category>multimedia</category>
+	<bugs>https://github.com/j-schmied/nextcloud-better-comments/issues</bugs>
+	<repository type="git">https://github.com/j-schmied/nextcloud-better-comments.git</repository>
+	<dependencies>
+		<nextcloud min-version="33" max-version="35"/>
+	</dependencies>
+</info>

@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\BetterComments\Controller;
+
+use OCA\BetterComments\AppInfo\Application;
+use OCA\BetterComments\Service\ReviewService;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\AnonRateLimit;
+use OCP\AppFramework\Http\Attribute\FrontpageRoute;
+use OCP\AppFramework\Http\Attribute\PublicPage;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\AppFramework\PublicShareController;
+use OCP\Comments\MessageTooLongException;
+use OCP\Constants;
+use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
+use OCP\IRequest;
+use OCP\ISession;
+use OCP\IUserSession;
+use OCP\Share\Exceptions\ShareNotFound;
+use OCP\Share\IManager;
+use OCP\Share\IShare;
+
+/**
+ * Comments for visitors of a public link. PublicShareController makes sure the
+ * token is valid and the visitor has entered the share password, if there is one.
+ */
+class PublicReviewController extends PublicShareController {
+	private ?IShare $share = null;
+
+	public function __construct(
+		IRequest $request,
+		ISession $session,
+		private IManager $shareManager,
+		private IUserSession $userSession,
+		private ReviewService $reviewService,
+	) {
+		parent::__construct(Application::APP_ID, $request, $session);
+	}
+
+	public function isValidToken(): bool {
+		try {
+			$this->share = $this->shareManager->getShareByToken($this->getToken());
+			// Same checks as the share page, plus read access: file drops must not reveal anything
+			return in_array($this->share->getShareType(), [IShare::TYPE_LINK, IShare::TYPE_EMAIL], true)
+				&& ($this->share->getPermissions() & Constants::PERMISSION_READ) !== 0
+				&& $this->share->getNode()->isReadable()
+				&& $this->share->getNode()->isShareable();
+		} catch (ShareNotFound|NotFoundException) {
+			return false;
+		}
+	}
+
+	protected function getPasswordHash(): ?string {
+		return $this->share?->getPassword();
+	}
+
+	protected function isPasswordProtected(): bool {
+		// IShare::isPasswordProtected() does not exist in Nextcloud 33
+		return $this->share?->getPassword() !== null;
+	}
+
+	#[PublicPage]
+	#[FrontpageRoute(verb: 'GET', url: '/s/{token}/comments')]
+	public function index(string $path): JSONResponse {
+		try {
+			$file = $this->reviewService->getMedia($this->share->getNode(), $path);
+		} catch (NotFoundException|NotPermittedException) {
+			return new JSONResponse([], Http::STATUS_NOT_FOUND);
+		}
+		return new JSONResponse([
+			'me' => $this->userSession->getUser()?->getDisplayName(),
+			'timed' => $this->reviewService->isTimed($file),
+			'comments' => $this->reviewService->list($file, null, true),
+		]);
+	}
+
+	#[PublicPage]
+	#[AnonRateLimit(limit: 10, period: 60)]
+	#[FrontpageRoute(verb: 'POST', url: '/s/{token}/comments')]
+	public function create(string $path, string $text, string $name = '', ?int $position = null): JSONResponse {
+		try {
+			$file = $this->reviewService->getMedia($this->share->getNode(), $path);
+			$this->reviewService->add($file, $this->userSession->getUser(), $name, $text, $position);
+		} catch (NotFoundException|NotPermittedException) {
+			return new JSONResponse([], Http::STATUS_NOT_FOUND);
+		} catch (\InvalidArgumentException|MessageTooLongException) {
+			return new JSONResponse([], Http::STATUS_BAD_REQUEST);
+		}
+		return new JSONResponse([], Http::STATUS_CREATED);
+	}
+}
