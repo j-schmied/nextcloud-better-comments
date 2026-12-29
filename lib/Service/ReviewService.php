@@ -11,6 +11,7 @@ use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
+use OCP\IL10N;
 use OCP\IUser;
 use OCP\IUserManager;
 
@@ -24,6 +25,7 @@ class ReviewService {
 	public function __construct(
 		private ICommentsManager $commentsManager,
 		private IUserManager $userManager,
+		private IL10N $l10n,
 	) {
 	}
 
@@ -82,6 +84,10 @@ class ReviewService {
 		$comment->setMetaData([Application::APP_ID => ['guest' => $guest]]);
 		$comment->setMessage(Message::build($text, $position, $guest));
 		$this->commentsManager->save($comment);
+		if ($author !== null) {
+			// Like the native sidebar, so that authors do not see their own comment as unread
+			$this->commentsManager->setReadMark('files', (string)$file->getId(), new \DateTime(), $author);
+		}
 	}
 
 	/**
@@ -103,7 +109,9 @@ class ReviewService {
 		$parsed = Message::parse($comment->getMessage(), $guest, $this->isTimed($file));
 		return [
 			'id' => $comment->getId(),
-			'author' => $guest ?? $this->userManager->getDisplayName($comment->getActorId()) ?? $comment->getActorId(),
+			'author' => $guest ?? ($comment->getActorType() === ICommentsManager::DELETED_USER
+				? $this->l10n->t('Deleted account')
+				: $this->userManager->getDisplayName($comment->getActorId()) ?? $comment->getActorId()),
 			'guest' => $guest !== null,
 			'text' => $parsed['text'],
 			'position' => $parsed['position'],

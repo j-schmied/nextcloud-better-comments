@@ -31,9 +31,7 @@ class CommentAddedListener implements IEventListener {
 			return;
 		}
 		try {
-			foreach ($this->webhookService->getUrls() as $url) {
-				$this->webhookService->deliver($comment, $url);
-			}
+			$this->webhookService->commentAdded($comment);
 		} catch (\Throwable $e) {
 			// The comment is already saved, so do not fail the request
 			$this->logger->error('Could not trigger webhooks', ['exception' => $e]);

@@ -28,4 +28,9 @@
 	<dependencies>
 		<nextcloud min-version="33" max-version="35"/>
 	</dependencies>
+	<activity>
+		<providers>
+			<provider>OCA\BetterComments\Activity\GuestProvider</provider>
+		</providers>
+	</activity>
 </info>

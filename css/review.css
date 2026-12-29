@@ -2,7 +2,8 @@
 	--panel-width: 360px;
 	position: absolute;
 	inset: 0;
-	z-index: 10;
+	/* Above the arrows (10000) and zoomed images (10010), below the image editor (10100) */
+	z-index: 10050;
 	pointer-events: none;
 	cursor: default;
 }
@@ -185,5 +186,16 @@
 	#viewer:has(.better-comments__panel:not([hidden])) .modal-wrapper {
 		position: relative;
 		width: calc(100% - 384px);
+	}
+}
+
+/* Phones in landscape: scroll everything instead of squeezing the list */
+@media (max-height: 500px) {
+	.better-comments__panel {
+		overflow-y: auto;
+	}
+
+	.better-comments__list {
+		flex: none;
 	}
 }

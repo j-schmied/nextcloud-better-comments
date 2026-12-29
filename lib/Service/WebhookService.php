@@ -41,14 +41,29 @@ class WebhookService {
 	 * shortcut: the first attempt runs inside the comment request, so a dead endpoint
 	 * delays it by up to 5 s per URL. Send from a background job once that hurts.
 	 */
-	public function deliver(IComment $comment, string $url, int $attempt = 1): void {
-		$file = $this->findFile((int)$comment->getObjectId());
+	public function commentAdded(IComment $comment): void {
+		$urls = $this->getUrls();
+		$file = $urls !== [] ? $this->findFile((int)$comment->getObjectId()) : null;
 		if ($file === null || !$this->reviewService->isMedia($file)) {
 			return;
 		}
+		$payload = $this->payload($comment, $file);
+		foreach ($urls as $url) {
+			$this->send($payload, $url, 1);
+		}
+	}
+
+	/** Job arguments show up in debug logs, URLs must not */
+	public static function hash(string $url): string {
+		return hash('sha256', $url);
+	}
+
+	public function send(array $payload, string $url, int $attempt): void {
 		try {
 			$this->clientService->newClient()->post($url, [
-				'json' => $this->payload($comment, $file),
+				'json' => $payload,
+				// Otherwise a redirect turns the POST into a GET without content
+				'allow_redirects' => ['strict' => true],
 				'connect_timeout' => 2,
 				'timeout' => 5,
 			]);
@@ -63,8 +78,9 @@ class WebhookService {
 			if ($attempt < self::MAX_ATTEMPTS) {
 				// After 1, 5, 25 and 125 minutes
 				$this->jobList->scheduleAfter(RetryWebhook::class, time() + 60 * 5 ** ($attempt - 1), [
-					'comment' => $comment->getId(),
-					'url' => $url,
+					// Complete, because background jobs may know neither the public address nor the storage
+					'payload' => $payload,
+					'url' => self::hash($url),
 					'attempt' => $attempt + 1,
 				]);
 			}
@@ -89,7 +105,7 @@ class WebhookService {
 	}
 
 	/**
-	 * Guests and background jobs have no user folder, so look through one that has the file.
+	 * Guests have no user folder, so look through one that has the file.
 	 */
 	private function findFile(int $fileId): ?File {
 		foreach ($this->mountCache->getMountsForFileId($fileId) as $mount) {

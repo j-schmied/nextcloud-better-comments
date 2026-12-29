@@ -20,15 +20,16 @@ class RetryWebhook extends QueuedJob {
 	}
 
 	protected function run($argument): void {
-		// Removed from the settings in the meantime
-		if (!in_array($argument['url'], $this->webhookService->getUrls(), true)) {
-			return;
-		}
 		try {
-			$comment = $this->commentsManager->get($argument['comment']);
+			$this->commentsManager->get($argument['payload']['id']);
 		} catch (NotFoundException) {
 			return;
 		}
-		$this->webhookService->deliver($comment, $argument['url'], $argument['attempt']);
+		// No match if the URL was removed from the settings in the meantime
+		foreach ($this->webhookService->getUrls() as $url) {
+			if (WebhookService::hash($url) === $argument['url']) {
+				$this->webhookService->send($argument['payload'], $url, $argument['attempt']);
+			}
+		}
 	}
 }

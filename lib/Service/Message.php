@@ -9,6 +9,9 @@ namespace OCA\BetterComments\Service;
  * "[01:23] Jane (guest): The logo is cut off"
  */
 final class Message {
+	/** An invisible word joiner after the @ keeps guests from mentioning, and so notifying, accounts */
+	private const GUEST_AT = "@\u{2060}";
+
 	public static function timecode(int $seconds): string {
 		$hours = intdiv($seconds, 3600);
 		$rest = sprintf('%02d:%02d', intdiv($seconds % 3600, 60), $seconds % 60);
@@ -16,9 +19,10 @@ final class Message {
 	}
 
 	public static function build(string $text, ?int $position, ?string $guest): string {
-		return ($position !== null ? '[' . self::timecode($position) . '] ' : '')
-			. ($guest !== null ? $guest . ' (guest): ' : '')
-			. $text;
+		if ($guest !== null) {
+			$text = str_replace('@', self::GUEST_AT, $guest . ' (guest): ' . $text);
+		}
+		return ($position !== null ? '[' . self::timecode($position) . '] ' : '') . $text;
 	}
 
 	/**
@@ -30,9 +34,12 @@ final class Message {
 			$position = (int)$match[1] * 3600 + (int)$match[2] * 60 + (int)$match[3];
 			$message = substr($message, strlen($match[0]));
 		}
-		$prefix = $guest . ' (guest): ';
-		if ($guest !== null && str_starts_with($message, $prefix)) {
-			$message = substr($message, strlen($prefix));
+		if ($guest !== null) {
+			$message = str_replace(self::GUEST_AT, '@', $message);
+			$prefix = $guest . ' (guest): ';
+			if (str_starts_with($message, $prefix)) {
+				$message = substr($message, strlen($prefix));
+			}
 		}
 		return ['text' => $message, 'position' => $position];
 	}

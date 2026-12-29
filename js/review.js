@@ -20,7 +20,7 @@
 	/** The review of the file currently shown, replaced whenever the Viewer shows another one */
 	let review = null
 
-	// The Viewer has no events for "file shown", but all callers go through open()
+	// The Viewer has no events for "file shown", but callers go through open()
 	const open = viewer.open
 	viewer.open = function(options = {}) {
 		const showAfter = (callback) => (fileInfo) => {
@@ -32,6 +32,16 @@
 			show(options.path ?? options.fileInfo.filename)
 		}
 	}
+
+	// Except for "save as" in the image editor, which switches to the new file by itself
+	window._nc_event_bus?.subscribe('editor:file:created', (source) => {
+		const path = source.split('/files/' + OC.getCurrentUser().uid + '/')[1]
+		if (path) {
+			// The Viewer encodes the folder but not the file name
+			const name = path.lastIndexOf('/') + 1
+			show('/' + decodeURIComponent(path.slice(0, name)) + path.slice(name))
+		}
+	})
 
 	async function request(method, url, body) {
 		const response = await fetch(url, {
@@ -58,6 +68,11 @@
 	}
 
 	async function show(path) {
+		// The Photos app passes DAV paths
+		const root = '/files/' + OC.getCurrentUser().uid + '/'
+		if (path.startsWith(root)) {
+			path = path.slice(root.length - 1)
+		}
 		const keepOpen = review?.root.isConnected && !review.panel.hidden
 		review?.root.remove()
 		const current = review = createReview(path)
@@ -90,7 +105,9 @@
 		let timed = false
 
 		const media = () => document.querySelector('#viewer .viewer__file--active :is(video, audio), #viewer :is(video, audio).viewer__file--active')
-		const position = () => Math.floor(media()?.currentTime ?? 0)
+		// The Viewer rewinds media that has played to the end
+		let endedAt = 0
+		const position = () => Math.floor(media()?.currentTime || endedAt)
 
 		const count = el('span', { className: 'better-comments__count' })
 		const button = el('button', { type: 'button', className: 'better-comments__button', innerHTML: ICON })
@@ -203,7 +220,7 @@
 			timed = data.timed
 			time.hidden = !timed
 			if (data.me !== null) {
-				name.remove()
+				name.replaceWith(el('p', { className: 'better-comments__hint' }, t(APP, 'Commenting as') + ' ', el('strong', { textContent: data.me })))
 			}
 			list.replaceChildren(...data.comments.map(renderComment))
 			if (!data.comments.length) {
@@ -216,8 +233,15 @@
 
 		button.addEventListener('click', () => toggle(panel.hidden))
 		close.addEventListener('click', () => toggle(false))
-		// Freeze the position the comment is about
-		text.addEventListener('focus', () => timed && media()?.pause())
+		form.addEventListener('focusin', () => {
+			// Freeze the position the comment is about
+			if (timed) {
+				media()?.pause()
+			}
+			// A running slideshow would switch the file and discard the draft.
+			// Pausing a video restarts it in Nextcloud 35, so stop it after that
+			setTimeout(() => document.querySelector('#viewer .play-pause-icons__pause')?.closest('button').click(), 100)
+		})
 
 		form.addEventListener('submit', async (event) => {
 			event.preventDefault()
@@ -246,7 +270,7 @@
 
 		// The Viewer reacts to arrow keys, Delete (deletes the file!) and swipes
 		for (const type of ['keydown', 'keyup', 'touchstart', 'touchmove', 'touchend', 'pointerdown', 'mousedown', 'wheel']) {
-			root.addEventListener(type, (event) => event.stopPropagation())
+			root.addEventListener(type, (event) => panel.hidden || event.stopPropagation())
 		}
 		root.addEventListener('keydown', (event) => {
 			if (event.key === 'Escape' && !panel.hidden) {
@@ -254,10 +278,23 @@
 			}
 		})
 
-		return { root, panel, load, toggle, showTime }
+		const setEnded = (seconds) => {
+			endedAt = seconds
+		}
+
+		return { root, panel, load, toggle, showTime, setEnded }
 	}
 
 	// Media events do not bubble, but they can be captured
+	document.addEventListener('ended', (event) => {
+		// The player (Plyr) sends events of the same name from its container
+		if (event.target instanceof HTMLMediaElement) {
+			review?.setEnded(event.target.currentTime)
+		}
+	}, true)
+	for (const type of ['play', 'seeking']) {
+		document.addEventListener(type, () => review?.setEnded(0), true)
+	}
 	for (const type of ['timeupdate', 'seeking']) {
 		document.addEventListener(type, () => review?.showTime(), true)
 	}

@@ -14,6 +14,7 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\PublicShareController;
 use OCP\Comments\MessageTooLongException;
 use OCP\Constants;
+use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IRequest;
@@ -35,6 +36,7 @@ class PublicReviewController extends PublicShareController {
 		ISession $session,
 		private IManager $shareManager,
 		private IUserSession $userSession,
+		private IRootFolder $rootFolder,
 		private ReviewService $reviewService,
 	) {
 		parent::__construct(Application::APP_ID, $request, $session);
@@ -43,14 +45,20 @@ class PublicReviewController extends PublicShareController {
 	public function isValidToken(): bool {
 		try {
 			$this->share = $this->shareManager->getShareByToken($this->getToken());
-			// Same checks as the share page, plus read access: file drops must not reveal anything
-			return in_array($this->share->getShareType(), [IShare::TYPE_LINK, IShare::TYPE_EMAIL], true)
-				&& ($this->share->getPermissions() & Constants::PERMISSION_READ) !== 0
-				&& $this->share->getNode()->isReadable()
-				&& $this->share->getNode()->isShareable();
+			// File drops have no read permission and must not reveal anything
+			if (!in_array($this->share->getShareType(), [IShare::TYPE_LINK, IShare::TYPE_EMAIL], true)
+				|| ($this->share->getPermissions() & Constants::PERMISSION_READ) === 0) {
+				return false;
+			}
+			// Like public.php/dav: whoever created the link must still be allowed to share the file
+			foreach ($this->rootFolder->getUserFolder($this->share->getSharedBy())->getById($this->share->getNodeId()) as $node) {
+				if ($node->isReadable() && $node->isShareable()) {
+					return true;
+				}
+			}
 		} catch (ShareNotFound|NotFoundException) {
-			return false;
 		}
+		return false;
 	}
 
 	protected function getPasswordHash(): ?string {

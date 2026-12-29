@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""End-to-end test against the dev instance: docker compose up -d && python3 tests/e2e.py
+"""End-to-end test against the dev instance: docker compose up -d --wait && python3 tests/e2e.py
 
-Resets the webhook settings of that instance and leaves its test files behind.
+Changes the configuration of that instance and leaves its test files behind.
+PHP caches code for up to a minute, so restart the container after changes.
 """
 import base64
 import http.cookiejar
@@ -18,6 +19,7 @@ HOST = f"http://localhost:{os.environ.get('PORT', '8088')}"
 BASE = HOST + "/index.php"
 APP = "/apps/better_comments"
 ADMIN = "Basic " + base64.b64encode(b"admin:admin").decode()
+JOB = r"OCA\BetterComments\BackgroundJob\RetryWebhook"
 RUN = f"e2e-{int(time.time())}"
 
 
@@ -85,6 +87,10 @@ def query(path):
     return "/comments?path=" + urllib.parse.quote(path)
 
 
+def retries():
+    return {job["id"] for job in json.loads(occ("background-job:list", "--class", JOB, "--limit=5000", "--output=json"))}
+
+
 def received():
     return [json.loads(line) for line in docker("sh", "-c", "cat /tmp/hooks 2>/dev/null || true").splitlines()]
 
@@ -97,10 +103,20 @@ subprocess.run(["docker", "compose", "exec", "-T", "-u", "www-data", "-e", "OC_P
                 "php", "occ", "user:add", "--password-from-env", RUN], check=True, capture_output=True)
 
 # Webhook receiver inside the container
+# The wrong tokens and passwords below would block this address after a few runs
+occ("security:bruteforce:reset", docker("hostname", "-i").strip().rpartition(".")[0] + ".1")
 occ("config:system:set", "allow_local_remote_servers", "--value=true", "--type=boolean")
 docker("sh", "-c", "rm -f /tmp/hooks; echo '<?php file_put_contents(\"/tmp/hooks\", file_get_contents(\"php://input\") . \"\\n\", FILE_APPEND);' > /tmp/hook.php")
 docker("sh", "-c", "php -S 127.0.0.1:9999 /tmp/hook.php || true", detach=True)
-occ("config:app:set", "better_comments", "webhook_urls", "--value=http://127.0.0.1:9999/a http://127.0.0.1:9998/dead")
+URLS = "http://127.0.0.1:9999/a http://127.0.0.1:9998/dead"
+SETTINGS = HOST + "/ocs/v2.php/settings/api/declarative/"
+OCS = {"Authorization": ADMIN, "OCS-APIRequest": "true"}
+http_call("POST", SETTINGS + "value?format=json", {"app": "better_comments", "formId": "better_comments_webhooks",
+                                                   "fieldId": "webhook_urls", "value": URLS}, OCS)
+forms = json.loads(http_call("GET", SETTINGS + "forms?format=json", headers=OCS)[1])["ocs"]["data"]
+assert [f["fields"][0]["value"] for f in forms if f["app"] == "better_comments"] == [URLS], forms
+
+queued = retries()
 
 upload("admin", RUN, None, "MKCOL")
 for name in ("clip.mp4", "song.mp3", "photo.png", "notes.txt"):
@@ -147,6 +163,18 @@ guest.form(f"/s/{secret}/authenticate/showShare", password="Correct-Horse-9-" + 
 check("password entered", guest.call("GET", f"/s/{secret}" + query("/"))[0], 200)
 drop = share(f"/{RUN}", permissions=4)
 check("file drop reveals nothing", guest.call("GET", f"/s/{drop}" + query("/clip.mp4"))[0], 404)
+
+# A link stops working when its creator may no longer share the file
+def api(method, path, body, user="admin", password="admin"):
+    auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+    return json.loads(http_call(method, f"{HOST}/ocs/v2.php/apps/files_sharing/api/v1/shares{path}?format=json", body,
+                                {"Authorization": auth, "OCS-APIRequest": "true"})[1])["ocs"]["data"]
+internal = api("POST", "", {"path": f"/{RUN}", "shareType": 0, "shareWith": RUN, "permissions": 31})
+reshare = api("POST", "", {"path": f"/{RUN}", "shareType": 3}, RUN, PASSWORD)["token"]
+check("reshared link", guest.call("GET", f"/s/{reshare}" + query("/clip.mp4"))[0], 200)
+api("PUT", "/" + internal["id"], {"permissions": 1})
+check("link without reshare permission", guest.call("GET", f"/s/{reshare}" + query("/clip.mp4"))[0], 404)
+api("DELETE", "/" + internal["id"], None)
 check("no CSRF token", http_call("POST", f"{BASE}{APP}/s/{folder}/comments", {"path": "/clip.mp4", "text": "x", "name": "x"})[0], 412)
 
 # Deleting
@@ -156,18 +184,28 @@ check("author deletes", admin.call("DELETE", f"/comments/{own}")[0], 200)
 check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comment['id']}")[0], 200)
 
 # Webhooks
-hooks = {hook["comment"]: hook for hook in received()}
-check("one webhook per comment, native too", sorted(hooks), ["Logo missing", "Too loud", "[1:05] nice", "internal"])
+hooks = received()
+check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Too loud", "[1:05] nice", "internal"])
+hooks = {hook["comment"]: hook for hook in hooks}
 hook = hooks["Too loud"]
 check("webhook payload", {k: hook[k] for k in ("event", "author", "guest", "fileName", "position", "positionSeconds")},
       {"event": "comment.created", "author": "Jane Doe", "guest": True, "fileName": "song.mp3", "position": "1:01:01", "positionSeconds": 3661})
 check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
-check("failed deliveries are queued", occ("background-job:list", "--class", r"OCA\BetterComments\BackgroundJob\RetryWebhook", "--output=json").count("RetryWebhook") >= 4, True)
+queued = sorted(retries() - queued, key=int)
+check("failed deliveries are queued", len(queued), 4)
+docker("sh", "-c", "sed 's#/tmp/hooks#/tmp/retried#' /tmp/hook.php > /tmp/retry.php; rm -f /tmp/retried")
+docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
+for job in queued:
+    occ("background-job:execute", "--force-execute", job)
+retried = [json.loads(line) for line in docker("cat", "/tmp/retried").splitlines()]
+# "Logo missing" and "Too loud" were deleted above
+check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"]), key=lambda h: h["id"]))
+check("webhook URLs are hidden", "127.0.0.1" in occ("config:list", "better_comments"), False)
 
 # Rate limit last, it blocks this address for a minute
 statuses = [guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": str(i), "name": "Spam"})[0] for i in range(12)]
 check("guests are rate limited", statuses[-1], 429)
 
 occ("config:app:delete", "better_comments", "webhook_urls")
-docker("pkill", "-f", "127.0.0.1:9999")
+docker("pkill", "-f", "127.0.0.1:999[89]")
 print("all ok")

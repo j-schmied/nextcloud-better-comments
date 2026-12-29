@@ -16,9 +16,10 @@ same('00:00', Message::timecode(0));
 same('01:23', Message::timecode(83));
 same('1:01:01', Message::timecode(3661));
 
-foreach ([[null, null], [0, null], [83, 'Jane'], [3661, 'Jane'], [null, 'Jane']] as [$position, $guest]) {
-	$message = Message::build("Too [dark]\nhere", $position, $guest);
-	same(['text' => "Too [dark]\nhere", 'position' => $position], Message::parse($message, $guest, true));
+foreach ([[null, null], [0, null], [83, 'Jane'], [3661, 'Jane'], [null, 'Jane'], [5, '@admin']] as [$position, $guest]) {
+	$message = Message::build("Too [dark]\n@admin", $position, $guest);
+	same($guest === null, str_contains($message, '@admin'));
+	same(['text' => "Too [dark]\n@admin", 'position' => $position], Message::parse($message, $guest, true));
 }
 
 // Typed by hand in the native sidebar

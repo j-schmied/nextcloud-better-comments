@@ -21,6 +21,9 @@ OC.L10N.register(
 		"%n Kommentare"
 	],
 	"Too many comments in a short time. Please wait a minute.": "Zu viele Kommentare in kurzer Zeit. Bitte eine Minute warten.",
-	"The comment could not be saved.": "Der Kommentar konnte nicht gespeichert werden."
+	"The comment could not be saved.": "Der Kommentar konnte nicht gespeichert werden.",
+	"Commenting as": "Kommentieren als",
+	"Deleted account": "Gelöschtes Konto",
+	"Guest (public link)": "Gast (öffentlicher Link)"
 },
 "nplurals=2; plural=(n != 1);");
