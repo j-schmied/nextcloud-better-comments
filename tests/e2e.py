@@ -118,10 +118,18 @@ docker("sh", "-c", "php -S 127.0.0.1:9999 /tmp/hook.php || true", detach=True)
 URLS = "http://127.0.0.1:9999/a http://127.0.0.1:9998/dead"
 SETTINGS = HOST + "/ocs/v2.php/settings/api/declarative/"
 OCS = {"Authorization": ADMIN, "OCS-APIRequest": "true"}
-http_call("POST", SETTINGS + "value?format=json", {"app": "better_comments", "formId": "better_comments_webhooks",
-                                                   "fieldId": "webhook_urls", "value": URLS}, OCS)
-forms = json.loads(http_call("GET", SETTINGS + "forms?format=json", headers=OCS)[1])["ocs"]["data"]
-assert [f["fields"][0]["value"] for f in forms if f["app"] == "better_comments"] == [URLS], forms
+
+
+def settings_form():
+    forms = json.loads(http_call("GET", SETTINGS + "forms?format=json", headers=OCS)[1])["ocs"]["data"]
+    return next(form for form in forms if form["app"] == "better_comments")
+
+
+# The settings page strips the app id from the form id
+http_call("POST", SETTINGS + "value?format=json",
+          {"app": "better_comments", "formId": settings_form()["id"].replace("better_comments_", "", 1),
+           "fieldId": "webhook_urls", "value": URLS}, OCS)
+check("webhook URLs are saved", settings_form()["fields"][0]["value"], URLS)
 
 queued = retries()
 http_call("DELETE", HOST + "/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)

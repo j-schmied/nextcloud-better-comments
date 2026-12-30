@@ -7,6 +7,10 @@
 - Mark comments as done. The panel shows the open ones, done ones on request
 - Notify the owner of a file about new comments
 
+### Fixed
+
+- Webhook URLs entered in the administration settings were not saved
+
 ## 0.1.0
 
 ### Added

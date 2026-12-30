@@ -24,7 +24,8 @@ class WebhookSettings implements IDeclarativeSettingsFormWithHandlers {
 
 	public function getSchema(): array {
 		return [
-			'id' => 'better_comments_webhooks',
+			// Without the app id: the settings page strips it and could not save
+			'id' => 'webhooks',
 			'priority' => 50,
 			'section_type' => DeclarativeSettingsTypes::SECTION_TYPE_ADMIN,
 			'section_id' => 'additional',

@@ -57,7 +57,8 @@ Files in team folders and on external storages have no owner to notify. Use a we
 
 ## Webhooks
 
-*Administration settings → Additional settings → Better Comments*, or:
+*Administration settings → Additional settings → Better Comments* (saved automatically about a
+second after typing), or:
 
 ```bash
 occ config:app:set better_comments webhook_urls --sensitive --value="https://example.com/hook"
