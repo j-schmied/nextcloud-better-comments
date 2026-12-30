@@ -10,13 +10,17 @@ Working title: "Nextcloud Better Comments". Requires Nextcloud 33 to 35.
 
 ## Installation
 
-The folder has to be called `better_comments`. There is no build step.
+Copy `better_comments.tar.gz` to the server, unpack it into the apps folder and enable the app:
 
 ```bash
 cd /path/to/nextcloud/apps   # Docker image: custom_apps
-git clone https://github.com/j-schmied/nextcloud-better-comments.git better_comments
-sudo -u www-data php /path/to/nextcloud/occ app:enable better_comments
+tar xzf /path/to/better_comments.tar.gz
+chown -R www-data: better_comments
+sudo -u www-data php ../occ app:enable better_comments
 ```
+
+To update, delete the `better_comments` folder, unpack the new version and run `occ upgrade`.
+Comments and settings are stored in the database and stay.
 
 ## Which files work?
 
@@ -89,6 +93,14 @@ To run another version next to it, start a second project with the same three co
 
 ```bash
 export COMPOSE_PROJECT_NAME=bc33 PORT=8089 NEXTCLOUD_VERSION=33
+```
+
+### Building the package
+
+Set the version in `appinfo/info.xml` and `CHANGELOG.md`, commit, then:
+
+```bash
+git archive --prefix=better_comments/ -o better_comments.tar.gz HEAD
 ```
 
 ## License

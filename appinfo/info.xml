@@ -19,7 +19,7 @@
 - Besucher öffentlicher Freigabelinks können ohne Konto kommentieren
 - Webhooks: Jeder neue Kommentar kann einen HTTP POST mit JSON auslösen]]></description>
 	<version>0.1.0</version>
-	<licence>agpl</licence>
+	<licence>AGPL-3.0-or-later</licence>
 	<author>Jannik Schmied</author>
 	<namespace>BetterComments</namespace>
 	<category>multimedia</category>
