@@ -87,6 +87,13 @@ def query(path):
     return "/comments?path=" + urllib.parse.quote(path)
 
 
+def notifications(user="admin", password="admin", app="better_comments"):
+    auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+    data = json.loads(http_call("GET", HOST + "/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+                                headers={"Authorization": auth, "OCS-APIRequest": "true"})[1])["ocs"]["data"]
+    return [(item["subject"], item["message"]) for item in data if item["app"] == app]
+
+
 def retries():
     return {job["id"] for job in json.loads(occ("background-job:list", "--class", JOB, "--limit=5000", "--output=json"))}
 
@@ -117,6 +124,7 @@ forms = json.loads(http_call("GET", SETTINGS + "forms?format=json", headers=OCS)
 assert [f["fields"][0]["value"] for f in forms if f["app"] == "better_comments"] == [URLS], forms
 
 queued = retries()
+http_call("DELETE", HOST + "/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)
 
 upload("admin", RUN, None, "MKCOL")
 for name in ("clip.mp4", "song.mp3", "photo.png", "notes.txt"):
@@ -146,12 +154,18 @@ check("native comment", http_call("POST", f"{HOST}/remote.php/dav/comments/files
 data = admin.call("GET", query(clip))[1]
 check("sorted by position, native included", [(c["position"], c["text"]) for c in data["comments"]], [(10, "internal"), (83, "Logo missing")])
 
+check("no notification about own comments", notifications(), [])
+
 # Public links
 folder = share(f"/{RUN}")
 check("guest sees review comments only", [c["text"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]], ["Logo missing"])
 check("guest needs a name", guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": "hi", "position": 5})[0], 400)
 check("guest comments", guest.call("POST", f"/s/{folder}/comments", {"path": "/song.mp3", "text": "Too loud", "name": "Jane\nDoe", "position": 3661})[0], 201)
+check("owner is notified", notifications(), [(f"Jane Doe (guest) commented on {RUN}/song.mp3", "[1:01:01] Too loud")])
 comment = guest.call("GET", f"/s/{folder}" + query("/song.mp3"))[1]["comments"][0]
+check("still notified", len(notifications()), 1)
+admin.call("GET", query(f"/{RUN}/song.mp3"))
+check("opening the file clears the notification", notifications(), [])
 check("guest comment", (comment["author"], comment["guest"], comment["text"], comment["timecode"], comment["canDelete"]), ("Jane Doe", True, "Too loud", "1:01:01", False))
 check("guest cannot leave the share", guest.call("GET", f"/s/{folder}" + query(f"/../{RUN}-private.mp4"))[0], 404)
 check("unknown token", guest.call("GET", "/s/doesnotexist" + query("/clip.mp4"))[0], 404)
@@ -198,6 +212,10 @@ check("except for own comments", (mine["canSetDone"], other.call("PUT", f"/comme
 editable = api("POST", "", {"path": clip, "shareType": 0, "shareWith": RUN, "permissions": 3})
 shared = next(c for c in other.call("GET", query(editable["file_target"]))[1]["comments"] if c["id"] == own)
 check("the share with more permissions counts", (shared["canSetDone"], other.call("PUT", f"/comments/{own}", {"done": True})[0]), (True, 200))
+check("owner is notified about accounts", notifications(), [(f"@{RUN} commented on {RUN}/photo.png", "Mine")])
+admin.call("GET", query(f"/{RUN}/photo.png"))
+other.call("POST", "/comments", {"path": f"/{RUN}/photo.png", "text": "Please check, @admin"})
+check("one notification for a mention", (notifications(), len(notifications(app="comments"))), ([], 1))
 for item in (editable, readonly):
     api("DELETE", "/" + item["id"], None)
 
@@ -208,26 +226,34 @@ check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comm
 
 # Webhooks
 hooks = received()
-check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Mine", "Too loud", "[1:05] nice", "internal"])
+check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Mine", "Please check, @admin", "Too loud", "[1:05] nice", "internal"])
 hooks = {hook["comment"]: hook for hook in hooks}
 hook = hooks["Too loud"]
 check("webhook payload", {k: hook[k] for k in ("event", "author", "guest", "fileName", "position", "positionSeconds")},
       {"event": "comment.created", "author": "Jane Doe", "guest": True, "fileName": "song.mp3", "position": "1:01:01", "positionSeconds": 3661})
 check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
 queued = sorted(retries() - queued, key=int)
-check("failed deliveries are queued", len(queued), 5)
+check("failed deliveries are queued", len(queued), 6)
 docker("sh", "-c", "sed 's#/tmp/hooks#/tmp/retried#' /tmp/hook.php > /tmp/retry.php; rm -f /tmp/retried")
 docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
 for job in queued:
     occ("background-job:execute", "--force-execute", job)
 retried = [json.loads(line) for line in docker("cat", "/tmp/retried").splitlines()]
 # "Logo missing" and "Too loud" were deleted above
-check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"]), key=lambda h: h["id"]))
+check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"]), key=lambda h: h["id"]))
 check("webhook URLs are hidden", "127.0.0.1" in occ("config:list", "better_comments"), False)
 
 # Rate limit last, it blocks this address for a minute
 statuses = [guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": str(i), "name": "Spam"})[0] for i in range(12)]
 check("guests are rate limited", statuses[-1], 429)
+pending = notifications()
+check("one notification per comment", (len(pending), pending[0][0]), (statuses.count(201), f"Spam (guest) commented on {RUN}/clip.mp4"))
+latest = guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"][-1]
+admin.call("DELETE", f"/comments/{latest['id']}")
+# Nextcloud cleans up while it answers the first request
+check("deleting a comment removes only its notification", (notifications(), notifications()), (pending[1:], pending[1:]))
+admin.call("GET", query(clip))
+check("opening the file clears all", notifications(), [])
 
 occ("config:app:delete", "better_comments", "webhook_urls")
 docker("pkill", "-f", "127.0.0.1:999[89]")

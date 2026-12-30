@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\BetterComments\Controller;
 
 use OCA\BetterComments\AppInfo\Application;
+use OCA\BetterComments\Service\NotificationService;
 use OCA\BetterComments\Service\ReviewService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -33,6 +34,7 @@ class ReviewController extends Controller {
 		private IRootFolder $rootFolder,
 		private ICommentsManager $commentsManager,
 		private ReviewService $reviewService,
+		private NotificationService $notificationService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 		$user = $userSession->getUser();
@@ -49,6 +51,7 @@ class ReviewController extends Controller {
 		} catch (NotFoundException|NotPermittedException) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);
 		}
+		$this->notificationService->seen($file, $this->user->getUID());
 		return new JSONResponse([
 			'me' => $this->user->getDisplayName(),
 			'timed' => $this->reviewService->isTimed($file),

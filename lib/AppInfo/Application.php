@@ -6,6 +6,7 @@ namespace OCA\BetterComments\AppInfo;
 
 use OCA\BetterComments\Listener\CommentAddedListener;
 use OCA\BetterComments\Listener\LoadViewerListener;
+use OCA\BetterComments\Notification\Notifier;
 use OCA\BetterComments\Settings\WebhookSettings;
 use OCA\Viewer\Event\LoadViewer;
 use OCP\AppFramework\App;
@@ -24,6 +25,7 @@ class Application extends App implements IBootstrap {
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(LoadViewer::class, LoadViewerListener::class);
 		$context->registerEventListener(CommentAddedEvent::class, CommentAddedListener::class);
+		$context->registerNotifierService(Notifier::class);
 		$context->registerDeclarativeSettings(WebhookSettings::class);
 	}
 

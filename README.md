@@ -7,6 +7,7 @@ Requires Nextcloud 33 to 35.
 - Comments on video and audio carry the exact position (`01:23`). Click it to jump there
 - Mark comments as done, the panel then shows only the open ones
 - Visitors of public links can comment with just a name
+- File owners get a notification about new comments
 - Webhooks: every new comment triggers an HTTP POST with JSON
 
 ![Review panel next to a video, comments show their position](screenshots/video.jpg)
@@ -45,6 +46,14 @@ Comments written in the regular sidebar stay hidden from public links.
 The sidebar does not show which comments are done.
 Password protected links require the password first, and file drops never show comments.
 Guests are limited to 10 comments per minute and IP address. Guest names are not verified.
+
+## Notifications
+
+The owner of a file gets a Nextcloud notification when somebody else comments on it, in the
+review panel or in the regular sidebar. Opening the file in the Viewer clears its notifications.
+For files the Viewer cannot open, dismiss them by hand.
+
+Files in team folders and on external storages have no owner to notify. Use a webhook there.
 
 ## Webhooks
 

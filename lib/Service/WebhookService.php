@@ -8,9 +8,7 @@ use OCA\BetterComments\BackgroundJob\RetryWebhook;
 use OCP\AppFramework\Services\IAppConfig;
 use OCP\BackgroundJob\IJobList;
 use OCP\Comments\IComment;
-use OCP\Files\Config\IUserMountCache;
 use OCP\Files\File;
-use OCP\Files\IRootFolder;
 use OCP\Http\Client\IClientService;
 use OCP\IURLGenerator;
 use Psr\Log\LoggerInterface;
@@ -22,8 +20,6 @@ class WebhookService {
 		private IAppConfig $appConfig,
 		private IClientService $clientService,
 		private IJobList $jobList,
-		private IRootFolder $rootFolder,
-		private IUserMountCache $mountCache,
 		private IURLGenerator $urlGenerator,
 		private ReviewService $reviewService,
 		private LoggerInterface $logger,
@@ -41,10 +37,9 @@ class WebhookService {
 	 * shortcut: the first attempt runs inside the comment request, so a dead endpoint
 	 * delays it by up to 5 s per URL. Send from a background job once that hurts.
 	 */
-	public function commentAdded(IComment $comment): void {
+	public function commentAdded(IComment $comment, File $file): void {
 		$urls = $this->getUrls();
-		$file = $urls !== [] ? $this->findFile((int)$comment->getObjectId()) : null;
-		if ($file === null || !$this->reviewService->isMedia($file)) {
+		if ($urls === []) {
 			return;
 		}
 		$payload = $this->payload($comment, $file);
@@ -102,18 +97,5 @@ class WebhookService {
 			'positionSeconds' => $review['position'],
 			'createdAt' => $review['createdAt'],
 		];
-	}
-
-	/**
-	 * Guests have no user folder, so look through one that has the file.
-	 */
-	private function findFile(int $fileId): ?File {
-		foreach ($this->mountCache->getMountsForFileId($fileId) as $mount) {
-			$node = $this->rootFolder->getUserFolder($mount->getUser()->getUID())->getFirstNodeById($fileId);
-			if ($node instanceof File) {
-				return $node;
-			}
-		}
-		return null;
 	}
 }

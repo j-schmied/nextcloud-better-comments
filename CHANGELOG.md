@@ -5,6 +5,7 @@
 ### Added
 
 - Mark comments as done. The panel shows the open ones, done ones on request
+- Notify the owner of a file about new comments
 
 ## 0.1.0
 

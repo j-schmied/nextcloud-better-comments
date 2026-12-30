@@ -30,6 +30,8 @@ OC.L10N.register(
 	"The comment could not be saved.": "Der Kommentar konnte nicht gespeichert werden.",
 	"Commenting as": "Kommentieren als",
 	"Deleted account": "Gelöschtes Konto",
+	"{author} commented on {file}": "{author} hat {file} kommentiert",
+	"%s (guest)": "%s (Gast)",
 	"Guest (public link)": "Gast (öffentlicher Link)"
 },
 "nplurals=2; plural=(n != 1);");
