@@ -1,0 +1,37 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Nextcloud ${{ matrix.nextcloud }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Same range as in appinfo/info.xml
+        nextcloud: [33, 34, 35]
+    env:
+      NEXTCLOUD_VERSION: ${{ matrix.nextcloud }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start Nextcloud
+        run: docker compose up -d --wait
+      - name: Enable the app
+        # Nextcloud caches the list of enabled apps, the restart clears it
+        run: |
+          docker compose exec -T -u www-data nextcloud php occ app:enable better_comments
+          docker compose restart
+          docker compose up -d --wait
+      - name: Run the tests
+        run: python3 tests/e2e.py
+      - name: Show the Nextcloud log
+        if: failure()
+        run: docker compose exec -T nextcloud tail -n 50 data/nextcloud.log

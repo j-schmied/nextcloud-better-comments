@@ -1,5 +1,6 @@
 # Not part of the installable package
 /screenshots export-ignore
+/.github export-ignore
 /tests export-ignore
 /docker-compose.yml export-ignore
 /.gitattributes export-ignore
