@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- Approve a file or request changes, also as a visitor of a public link. A new version of the file resets the status
+- Notifications for the file owner and webhooks (`file.approved`, `file.changes_requested`) about decisions
+
 ## 0.2.0
 
 ### Added

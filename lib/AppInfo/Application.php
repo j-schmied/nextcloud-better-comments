@@ -6,6 +6,7 @@ namespace OCA\BetterComments\AppInfo;
 
 use OCA\BetterComments\Listener\CommentAddedListener;
 use OCA\BetterComments\Listener\LoadViewerListener;
+use OCA\BetterComments\Listener\UserDeletedListener;
 use OCA\BetterComments\Notification\Notifier;
 use OCA\BetterComments\Settings\WebhookSettings;
 use OCA\Viewer\Event\LoadViewer;
@@ -14,6 +15,7 @@ use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\Comments\Events\CommentAddedEvent;
+use OCP\User\Events\UserDeletedEvent;
 
 class Application extends App implements IBootstrap {
 	public const APP_ID = 'better_comments';
@@ -25,6 +27,7 @@ class Application extends App implements IBootstrap {
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(LoadViewer::class, LoadViewerListener::class);
 		$context->registerEventListener(CommentAddedEvent::class, CommentAddedListener::class);
+		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);
 		$context->registerNotifierService(Notifier::class);
 		$context->registerDeclarativeSettings(WebhookSettings::class);
 	}

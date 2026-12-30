@@ -1,6 +1,6 @@
 {
 	"translations": {
-		"Every new comment on an image, video or audio file is sent to these addresses as an HTTP POST with JSON.": "Jeder neue Kommentar zu einer Bild-, Video- oder Audiodatei wird als HTTP POST mit JSON an diese Adressen gesendet.",
+		"Every new comment and every decision on an image, video or audio file is sent to these addresses as an HTTP POST with JSON.": "Jeder neue Kommentar und jede Freigabe-Entscheidung zu einer Bild-, Video- oder Audiodatei wird als HTTP POST mit JSON an diese Adressen gesendet.",
 		"Webhook URLs": "Webhook-URLs",
 		"Separate several addresses with spaces.": "Mehrere Adressen mit Leerzeichen trennen.",
 		"Your name": "Ihr Name",
@@ -25,11 +25,21 @@
 			"%n offener Kommentar",
 			"%n offene Kommentare"
 		],
-		"Too many comments in a short time. Please wait a minute.": "Zu viele Kommentare in kurzer Zeit. Bitte eine Minute warten.",
+		"Too many requests in a short time. Please wait a minute.": "Zu viele Anfragen in kurzer Zeit. Bitte eine Minute warten.",
 		"The comment could not be saved.": "Der Kommentar konnte nicht gespeichert werden.",
 		"Commenting as": "Kommentieren als",
 		"Deleted account": "Gelöschtes Konto",
 		"{author} commented on {file}": "{author} hat {file} kommentiert",
+		"Status": "Status",
+		"Approve": "Freigeben",
+		"Approve this file?": "Diese Datei freigeben?",
+		"Approved": "Freigegeben",
+		"Request changes": "Änderungen nötig",
+		"Changes requested": "Änderungen nötig",
+		"The status could not be changed.": "Der Status konnte nicht geändert werden.",
+		"The file has changed in the meantime. Please open it again.": "Die Datei hat sich inzwischen geändert. Bitte öffnen Sie sie erneut.",
+		"{author} approved {file}": "{author} hat {file} freigegeben",
+		"{author} requested changes to {file}": "{author} hält Änderungen an {file} für nötig",
 		"%s (guest)": "%s (Gast)",
 		"Guest (public link)": "Gast (öffentlicher Link)"
 	},

@@ -31,7 +31,7 @@ class WebhookSettings implements IDeclarativeSettingsFormWithHandlers {
 			'section_id' => 'additional',
 			'storage_type' => DeclarativeSettingsTypes::STORAGE_TYPE_EXTERNAL,
 			'title' => 'Better Comments',
-			'description' => $this->l->t('Every new comment on an image, video or audio file is sent to these addresses as an HTTP POST with JSON.'),
+			'description' => $this->l->t('Every new comment and every decision on an image, video or audio file is sent to these addresses as an HTTP POST with JSON.'),
 			'fields' => [
 				[
 					'id' => 'webhook_urls',

@@ -8,15 +8,17 @@ use OCA\BetterComments\AppInfo\Application;
 use OCP\App\IAppManager;
 use OCP\Comments\IComment;
 use OCP\Files\File;
+use OCP\IUser;
 use OCP\IUserManager;
 use OCP\Notification\IManager;
 use OCP\Notification\INotification;
 
 /**
- * Tells the owner of a file about new comments, until they open the file.
+ * Tells the owner of a file about new comments and decisions, until they open the file.
  */
 class NotificationService {
-	public const SUBJECT = 'new_comment';
+	public const COMMENT = 'new_comment';
+	public const STATUS = 'status';
 
 	public function __construct(
 		private IManager $notificationManager,
@@ -26,27 +28,43 @@ class NotificationService {
 	}
 
 	public function commentAdded(IComment $comment, File $file): void {
-		// Team folders and external storages name any of their users as owner
-		if (!in_array($file->getMountPoint()->getMountType(), ['', 'shared'], true)) {
-			return;
-		}
-		$owner = $file->getOwner()?->getUID();
-		if ($owner === null || !$this->userManager->userExists($owner)
+		$owner = $this->owner($file);
+		if ($owner === null
 			|| ($comment->getActorType() === 'users' && $comment->getActorId() === $owner)
 			// The comments app notifies about mentions
 			|| ($this->appManager->isEnabledForUser('comments')
 				&& in_array(['type' => 'user', 'id' => $owner], $comment->getMentions(), true))) {
 			return;
 		}
-		$this->notificationManager->notify($this->notification($file, $owner)
-			->setSubject(self::SUBJECT)
-			// Not a subject parameter: Nextcloud ignores those when it removes a notification
-			->setMessage($comment->getId())
-			->setDateTime(new \DateTime()));
+		$this->notify($file, $owner, self::COMMENT, $comment->getId());
+	}
+
+	public function statusSet(File $file, ?IUser $author, string $decisionId): void {
+		$owner = $this->owner($file);
+		if ($owner !== null && $owner !== $author?->getUID()) {
+			$this->notify($file, $owner, self::STATUS, $decisionId);
+		}
 	}
 
 	public function seen(File $file, string $userId): void {
 		$this->notificationManager->markProcessed($this->notification($file, $userId));
+	}
+
+	private function owner(File $file): ?string {
+		// Team folders and external storages name any of their users as owner
+		if (!in_array($file->getMountPoint()->getMountType(), ['', 'shared'], true)) {
+			return null;
+		}
+		$owner = $file->getOwner()?->getUID();
+		return $owner !== null && $this->userManager->userExists($owner) ? $owner : null;
+	}
+
+	private function notify(File $file, string $userId, string $subject, string $id): void {
+		$this->notificationManager->notify($this->notification($file, $userId)
+			->setSubject($subject)
+			// Not a subject parameter: Nextcloud ignores those when it removes a notification
+			->setMessage($id)
+			->setDateTime(new \DateTime()));
 	}
 
 	private function notification(File $file, string $userId): INotification {

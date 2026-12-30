@@ -106,8 +106,14 @@ print(docker("php", "custom_apps/better_comments/tests/message.php").strip())
 
 # A second account that must not see the admin's files
 PASSWORD = "Rv7-" + RUN
-subprocess.run(["docker", "compose", "exec", "-T", "-u", "www-data", "-e", "OC_PASS=" + PASSWORD, "nextcloud",
-                "php", "occ", "user:add", "--password-from-env", RUN], check=True, capture_output=True)
+
+
+def add_account():
+    subprocess.run(["docker", "compose", "exec", "-T", "-u", "www-data", "-e", "OC_PASS=" + PASSWORD, "nextcloud",
+                    "php", "occ", "user:add", "--password-from-env", RUN], check=True, capture_output=True)
+
+
+add_account()
 
 # Webhook receiver inside the container
 # The wrong tokens and passwords below would block this address after a few runs
@@ -224,16 +230,64 @@ check("owner is notified about accounts", notifications(), [(f"@{RUN} commented 
 admin.call("GET", query(f"/{RUN}/photo.png"))
 other.call("POST", "/comments", {"path": f"/{RUN}/photo.png", "text": "Please check, @admin"})
 check("one notification for a mention", (notifications(), len(notifications(app="comments"))), ([], 1))
-for item in (editable, readonly):
-    api("DELETE", "/" + item["id"], None)
+# Status
+SONG, PHOTO = f"/{RUN}/song.mp3", f"/{RUN}/photo.png"
+
+
+def decide(browser, path, status, version=None, prefix="", **fields):
+    version = version or browser.call("GET", prefix + query(path))[1]["version"]
+    return browser.call("PUT", prefix + "/status", {"path": path, "status": status, "version": version, **fields})[0]
+
+
+def status(browser, path, prefix=""):
+    data = browser.call("GET", prefix + query(path))[1]["status"]
+    return data and (data["status"], data["author"], data["guest"])
+
+
+link = f"/s/{folder}"
+before = admin.call("GET", query(SONG))[1]
+check("no status at first", (before["status"], guest.call("GET", link + query("/song.mp3"))[1]["version"]), (None, before["version"]))
+check("guest needs a name to decide", decide(guest, "/song.mp3", "approved", prefix=link, name=" "), 400)
+check("unknown status", decide(admin, SONG, "great"), 400)
+check("other account cannot decide", other.call("PUT", "/status", {"path": f"/{RUN}-private.mp4", "status": "approved", "version": "x"})[0], 404)
+check("guest cannot decide outside the share", guest.call("PUT", link + "/status", {"path": f"/../{RUN}-private.mp4", "status": "approved", "version": "x", "name": "x"})[0], 404)
+check("no CSRF token for a decision", http_call("PUT", f"{BASE}{APP}{link}/status", {"path": "/song.mp3", "status": "approved", "version": "x", "name": "x"})[0], 412)
+check("text file has no status", admin.call("PUT", "/status", {"path": f"/{RUN}/notes.txt", "status": "approved", "version": "x"})[0], 404)
+check("guest requests changes", decide(guest, "/song.mp3", "changes_requested", prefix=link, name="Jane\nDoe"), 200)
+check("owner is notified about changes", notifications(), [(f"Jane Doe (guest) requested changes to {RUN}/song.mp3", "")])
+check("guest approves", decide(guest, "/song.mp3", "approved", prefix=link, name="Jane Doe"), 200)
+check("new decision replaces the notification", (notifications(), notifications()), ([(f"Jane Doe (guest) approved {RUN}/song.mp3", "")],) * 2)
+check("same decision again changes nothing", (decide(guest, "/song.mp3", "approved", prefix=link, name="Bob"), len(notifications())), (200, 1))
+check("status for guests and accounts", (status(guest, "/song.mp3", link), status(admin, SONG)), (("approved", "Jane Doe", True),) * 2)
+check("opening the file clears the decision", notifications(), [])
+upload("admin", SONG[1:], b"new version")
+check("new version has no status", (status(admin, SONG), status(guest, "/song.mp3", link)), (None, None))
+check("no decision on an outdated version", (decide(guest, "/song.mp3", "approved", before["version"], link, name="Jane"), status(admin, SONG)), (409, None))
+check("account decides", (decide(other, PHOTO, "approved"), status(admin, PHOTO)), (200, ("approved", RUN, False)))
+check("owner decides without a notification", (decide(admin, SONG, "changes_requested"), notifications()), (200, []))
+http_call("MOVE", f"{HOST}/remote.php/dav/files/admin{SONG}", headers={"Authorization": ADMIN, "Destination": f"{HOST}/remote.php/dav/files/admin/{RUN}/renamed.mp3"})
+check("renaming keeps the status", status(admin, f"/{RUN}/renamed.mp3"), ("changes_requested", "admin", False))
+
+if "files_lock" in occ("app:list", "--enabled"):
+    lock = f"{HOST}/ocs/v2.php/apps/files_lock/lock/{file_id}"
+    decide(admin, clip, "approved")
+    check("locking keeps the status", (http_call("PUT", lock, headers=OCS)[0], status(admin, clip), http_call("DELETE", lock, headers=OCS)[0], status(admin, clip)),
+          (200, ("approved", "admin", False), 200, ("approved", "admin", False)))
 
 # Deleting
-check("others cannot delete", other.call("DELETE", f"/comments/{own}")[0], 404)
+check("others cannot delete", other.call("DELETE", f"/comments/{own}")[0], 403)
 check("author deletes", admin.call("DELETE", f"/comments/{own}")[0], 200)
 check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comment['id']}")[0], 200)
 
+for item in (editable, readonly):
+    api("DELETE", "/" + item["id"], None)
+
 # Webhooks
-hooks = received()
+decisions = [hook for hook in received() if hook["event"] != "comment.created" and hook["fileName"] != "clip.mp4"]
+check("one webhook per decision", [(hook["event"], hook["author"], hook["guest"], hook["fileName"]) for hook in decisions],
+      [("file.changes_requested", "Jane Doe", True, "song.mp3"), ("file.approved", "Jane Doe", True, "song.mp3"),
+       ("file.approved", RUN, False, "photo.png"), ("file.changes_requested", "admin", False, "song.mp3")])
+hooks = [hook for hook in received() if hook["event"] == "comment.created"]
 check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Mine", "Please check, @admin", "Too loud", "[1:05] nice", "internal"])
 hooks = {hook["comment"]: hook for hook in hooks}
 hook = hooks["Too loud"]
@@ -241,15 +295,21 @@ check("webhook payload", {k: hook[k] for k in ("event", "author", "guest", "file
       {"event": "comment.created", "author": "Jane Doe", "guest": True, "fileName": "song.mp3", "position": "1:01:01", "positionSeconds": 3661})
 check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
 queued = sorted(retries() - queued, key=int)
-check("failed deliveries are queued", len(queued), 6)
+check("failed deliveries are queued", len(queued), len(received()))
 docker("sh", "-c", "sed 's#/tmp/hooks#/tmp/retried#' /tmp/hook.php > /tmp/retry.php; rm -f /tmp/retried")
 docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
 for job in queued:
     occ("background-job:execute", "--force-execute", job)
-retried = [json.loads(line) for line in docker("cat", "/tmp/retried").splitlines()]
-# "Logo missing" and "Too loud" were deleted above
-check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"]), key=lambda h: h["id"]))
+retried = [hook for hook in (json.loads(line) for line in docker("cat", "/tmp/retried").splitlines())
+           if hook["event"] == "comment.created" or hook["fileName"] != "clip.mp4"]
+# "Logo missing" and "Too loud" were deleted above, the first two decisions were for an old version
+check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *decisions[2:]), key=lambda h: h["id"]))
 check("webhook URLs are hidden", "127.0.0.1" in occ("config:list", "better_comments"), False)
+
+# A new account with the same id is somebody else
+occ("user:delete", RUN)
+add_account()
+check("decisions of deleted accounts are anonymous", status(admin, PHOTO), ("approved", "Deleted account", False))
 
 # Rate limit last, it blocks this address for a minute
 statuses = [guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": str(i), "name": "Spam"})[0] for i in range(12)]

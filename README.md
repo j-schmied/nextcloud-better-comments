@@ -6,9 +6,10 @@ Requires Nextcloud 33 to 35.
 - A button in the bottom right corner of the Viewer opens the review panel
 - Comments on video and audio carry the exact position (`01:23`). Click it to jump there
 - Mark comments as done, the panel then shows only the open ones
-- Visitors of public links can comment with just a name
-- File owners get a notification about new comments
-- Webhooks: every new comment triggers an HTTP POST with JSON
+- Approve a file or request changes. A new version of the file starts without a status
+- Visitors of public links can comment and decide with just a name
+- File owners get a notification about new comments and decisions
+- Webhooks: every new comment and decision triggers an HTTP POST with JSON
 
 ![Review panel next to a video, comments show their position](screenshots/video.jpg)
 
@@ -45,12 +46,20 @@ Review comments are regular Nextcloud comments, so they also show up in the side
 Comments written in the regular sidebar stay hidden from public links.
 The sidebar does not show which comments are done.
 Password protected links require the password first, and file drops never show comments.
-Guests are limited to 10 comments per minute and IP address. Guest names are not verified.
+Guests are limited to 10 comments and 30 decisions per minute and IP address. Guest names are not verified.
+
+## Status
+
+Everybody who can comment can also approve the file or request changes. The latest decision counts
+and the panel shows who made it and when. There is no list of earlier decisions.
+A decision belongs to the version of the file it was made for: when the content changes, the file
+has no status until somebody decides again. Nextcloud's modification time and size of the file tell
+versions apart, so renaming or locking it is fine.
 
 ## Notifications
 
 The owner of a file gets a Nextcloud notification when somebody else comments on it, in the
-review panel or in the regular sidebar. Opening the file in the Viewer clears its notifications.
+review panel or in the regular sidebar, approves it or requests changes. Opening the file in the Viewer clears its notifications.
 For files the Viewer cannot open, dismiss them by hand.
 
 Files in team folders and on external storages have no owner to notify. Use a webhook there.
@@ -85,8 +94,27 @@ Separate several URLs with spaces. Comments on media files from the regular side
 `position` and `positionSeconds` are `null` for images and for sidebar comments that do not
 start with a time such as `[01:23]`. `fileUrl` needs an account with access to the file.
 
+Decisions are sent as `file.approved` or `file.changes_requested`, without `comment`, `position` and
+`positionSeconds`. Check `event` before you use the other fields:
+
+```json
+{
+  "event": "file.approved",
+  "id": "9TqkX2vLr7BnWc4sYd8GmEoPz5HfJa3R",
+  "author": "Jane Doe",
+  "guest": true,
+  "fileName": "clip.mp4",
+  "fileType": "video/mp4",
+  "fileUrl": "https://cloud.example.com/f/1234",
+  "createdAt": "2026-12-29T12:00:00+00:00"
+}
+```
+
+Guest names are not verified. Keep that in mind before an approval by a guest triggers something
+that cannot be undone.
+
 Failed deliveries are repeated by the background job after 1, 5, 25 and 125 minutes.
-Receivers should use `id` to ignore duplicates.
+Decisions that no longer apply by then are dropped. Receivers should use `id` to ignore duplicates.
 
 Nextcloud blocks requests to local addresses. If your automation server (n8n, for example)
 runs in the same network, allow them. This applies to the whole Nextcloud server:

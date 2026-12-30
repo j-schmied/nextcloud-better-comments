@@ -7,6 +7,7 @@ namespace OCA\BetterComments\Controller;
 use OCA\BetterComments\AppInfo\Application;
 use OCA\BetterComments\Service\NotificationService;
 use OCA\BetterComments\Service\ReviewService;
+use OCA\BetterComments\Service\StatusService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -34,6 +35,7 @@ class ReviewController extends Controller {
 		private IRootFolder $rootFolder,
 		private ICommentsManager $commentsManager,
 		private ReviewService $reviewService,
+		private StatusService $statusService,
 		private NotificationService $notificationService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -55,6 +57,8 @@ class ReviewController extends Controller {
 		return new JSONResponse([
 			'me' => $this->user->getDisplayName(),
 			'timed' => $this->reviewService->isTimed($file),
+			'version' => $this->statusService->version($file),
+			'status' => $this->statusService->get($file),
 			'comments' => $this->reviewService->list($file, $this->user, false),
 		]);
 	}
@@ -72,6 +76,21 @@ class ReviewController extends Controller {
 			return new JSONResponse([], Http::STATUS_BAD_REQUEST);
 		}
 		return new JSONResponse([], Http::STATUS_CREATED);
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[FrontpageRoute(verb: 'PUT', url: '/status')]
+	public function setStatus(string $path, string $status, string $version): JSONResponse {
+		try {
+			$file = $this->reviewService->getMedia($this->rootFolder->getUserFolder($this->user->getUID()), $path);
+			$saved = $this->statusService->set($file, $this->user, '', $status, $version);
+		} catch (NotFoundException|NotPermittedException) {
+			return new JSONResponse([], Http::STATUS_NOT_FOUND);
+		} catch (\InvalidArgumentException) {
+			return new JSONResponse([], Http::STATUS_BAD_REQUEST);
+		}
+		return new JSONResponse([], $saved ? Http::STATUS_OK : Http::STATUS_CONFLICT);
 	}
 
 	#[NoAdminRequired]

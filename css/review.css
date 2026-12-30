@@ -83,11 +83,52 @@
 	font-size: 22px;
 }
 
+.better-comments__status {
+	padding: 4px 16px 12px;
+	border-block-end: 1px solid var(--color-border);
+	outline: none;
+}
+
+.better-comments__status > div {
+	display: flex;
+	gap: 8px;
+}
+
+.better-comments .better-comments__status button {
+	flex: 1;
+	margin: 0;
+}
+
+.better-comments__verdict {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
+	margin-block-end: 4px;
+}
+
+.better-comments__verdict:empty {
+	margin: 0;
+}
+
+.better-comments__approved,
+.better-comments__changes {
+	padding: 2px 8px;
+	border-radius: var(--border-radius);
+	background-color: var(--color-success);
+	color: var(--color-success-text);
+}
+
+.better-comments__changes {
+	background-color: var(--color-warning);
+	color: var(--color-warning-text);
+}
+
 .better-comments__filter {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	padding: 4px 16px 0;
+	padding: 8px 16px 0;
 	cursor: pointer;
 }
 
@@ -216,8 +257,8 @@
 	}
 }
 
-/* Phones in landscape: scroll everything instead of squeezing the list */
-@media (max-height: 500px) {
+/* Small phones: scroll everything instead of squeezing the list */
+@media (max-height: 640px) {
 	.better-comments__panel {
 		overflow-y: auto;
 	}

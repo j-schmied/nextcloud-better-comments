@@ -77,7 +77,7 @@ class ReviewService {
 	 */
 	public function add(File $file, ?IUser $author, string $guestName, string $text, ?int $position): void {
 		$text = trim($text);
-		$guest = $author === null ? mb_substr(trim((string)preg_replace('/[\s\p{C}]+/u', ' ', $guestName)), 0, 64) : null;
+		$guest = $author === null ? $this->cleanName($guestName) : null;
 		if ($text === '' || $guest === '') {
 			throw new \InvalidArgumentException('Name and comment must not be empty');
 		}
@@ -95,6 +95,11 @@ class ReviewService {
 			// Like the native sidebar, so that authors do not see their own comment as unread
 			$this->commentsManager->setReadMark('files', (string)$file->getId(), new \DateTime(), $author);
 		}
+	}
+
+	/** Guest names are free text. An empty result means there is no usable name */
+	public function cleanName(string $name): string {
+		return mb_substr(trim((string)preg_replace('/[\s\p{C}]+/u', ' ', $name)), 0, 64);
 	}
 
 	/**

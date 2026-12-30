@@ -33,17 +33,41 @@ class WebhookService {
 		return preg_split('/\s+/', $this->appConfig->getAppValueString('webhook_urls'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 	}
 
+	public function commentAdded(IComment $comment, File $file): void {
+		$review = $this->reviewService->describe($comment, $file);
+		$this->trigger([
+			'event' => 'comment.created',
+			'id' => $review['id'],
+			'author' => $review['author'],
+			'guest' => $review['guest'],
+			'comment' => $review['text'],
+			...$this->describe($file),
+			'position' => $review['timecode'],
+			'positionSeconds' => $review['position'],
+			'createdAt' => $review['createdAt'],
+		]);
+	}
+
 	/**
-	 * shortcut: the first attempt runs inside the comment request, so a dead endpoint
+	 * @param array{id: string, status: string, author: string, guest: bool, createdAt: string} $status
+	 */
+	public function statusSet(File $file, array $status): void {
+		$this->trigger([
+			'event' => 'file.' . $status['status'],
+			'id' => $status['id'],
+			'author' => $status['author'],
+			'guest' => $status['guest'],
+			...$this->describe($file),
+			'createdAt' => $status['createdAt'],
+		]);
+	}
+
+	/**
+	 * shortcut: the first attempt runs inside the request, so a dead endpoint
 	 * delays it by up to 5 s per URL. Send from a background job once that hurts.
 	 */
-	public function commentAdded(IComment $comment, File $file): void {
-		$urls = $this->getUrls();
-		if ($urls === []) {
-			return;
-		}
-		$payload = $this->payload($comment, $file);
-		foreach ($urls as $url) {
+	private function trigger(array $payload): void {
+		foreach ($this->getUrls() as $url) {
 			$this->send($payload, $url, 1);
 		}
 	}
@@ -82,20 +106,11 @@ class WebhookService {
 		}
 	}
 
-	private function payload(IComment $comment, File $file): array {
-		$review = $this->reviewService->describe($comment, $file);
+	private function describe(File $file): array {
 		return [
-			'event' => 'comment.created',
-			'id' => $review['id'],
-			'author' => $review['author'],
-			'guest' => $review['guest'],
-			'comment' => $review['text'],
 			'fileName' => $file->getName(),
 			'fileType' => $file->getMimeType(),
 			'fileUrl' => $this->urlGenerator->linkToRouteAbsolute('files.view.showFile', ['fileid' => $file->getId()]),
-			'position' => $review['timecode'],
-			'positionSeconds' => $review['position'],
-			'createdAt' => $review['createdAt'],
 		];
 	}
 }

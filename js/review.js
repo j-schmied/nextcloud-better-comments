@@ -15,7 +15,8 @@
 	}
 
 	const shareToken = window.OCP.InitialState.loadState('files_sharing', 'sharingToken', null)
-	const baseUrl = OC.generateUrl(shareToken ? '/apps/{app}/s/{shareToken}/comments' : '/apps/{app}/comments', { app: APP, shareToken })
+	const baseUrl = OC.generateUrl(shareToken ? '/apps/{app}/s/{shareToken}' : '/apps/{app}', { app: APP, shareToken })
+	const commentsUrl = baseUrl + '/comments'
 
 	/** The review of the file currently shown, replaced whenever the Viewer shows another one */
 	let review = null
@@ -28,11 +29,14 @@
 	viewer.open = function(options = {}) {
 		const showAfter = (callback) => (fileInfo) => {
 			callback?.(fileInfo)
-			show(fileInfo.filename)
+			show(fileInfo.filename ?? fileInfo.path, fileInfo)
 		}
 		open.call(this, { ...options, onPrev: showAfter(options.onPrev), onNext: showAfter(options.onNext) })
-		if (!this.el) {
-			show(options.path ?? options.fileInfo.filename)
+		// After paging, the Files app opens the file that is already shown once more
+		const path = options.path ?? options.fileInfo?.filename
+		const shown = review?.path === relative(path) && document.querySelector('#viewer.modal-mask')
+		if (!this.el && !shown) {
+			show(path, options.fileInfo)
 		}
 	}
 
@@ -70,15 +74,11 @@
 		throw new Error('Viewer did not open')
 	}
 
-	async function show(path) {
-		// The Photos app passes DAV paths
-		const root = '/files/' + OC.getCurrentUser().uid + '/'
-		if (path.startsWith(root)) {
-			path = path.slice(root.length - 1)
-		}
+	async function show(path, fileInfo) {
+		path = relative(path)
 		const keepOpen = review?.root.isConnected && !review.panel.hidden
 		review?.root.remove()
-		const current = review = createReview(path)
+		const current = review = createReview(path, versionOf(fileInfo))
 		try {
 			await current.load()
 			const dialog = await viewerDialog()
@@ -90,6 +90,22 @@
 			// Not a media file, or no access to its comments: no button
 			console.debug('[' + APP + '] no review for this file', error)
 		}
+	}
+
+	/** The Photos app passes DAV paths */
+	function relative(path) {
+		const root = '/files/' + OC.getCurrentUser().uid + '/'
+		return path?.startsWith(root) ? path.slice(root.length - 1) : path
+	}
+
+	/**
+	 * Like StatusService::version(). The Viewer may show an older version than the server has.
+	 * The Photos app knows the time only.
+	 */
+	function versionOf(fileInfo) {
+		const modified = fileInfo?.lastmod ?? fileInfo?.mtime
+		const seconds = typeof modified === 'number' ? NaN : Date.parse(modified) / 1000
+		return seconds ? seconds + ':' + (fileInfo.size ?? '') : ''
 	}
 
 	function el(tag, props = {}, ...children) {
@@ -104,7 +120,7 @@
 		return (hours ? hours + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60)
 	}
 
-	function createReview(path) {
+	function createReview(path, version) {
 		let timed = false
 		let comments = []
 
@@ -116,6 +132,14 @@
 		const count = el('span', { className: 'better-comments__count' })
 		const button = el('button', { type: 'button', className: 'better-comments__button', innerHTML: ICON })
 		button.append(count)
+
+		const verdict = el('p', { className: 'better-comments__verdict', role: 'status' })
+		const approve = el('button', { type: 'button', textContent: t(APP, 'Approve') })
+		const requestChanges = el('button', { type: 'button', textContent: t(APP, 'Request changes') })
+		const status = el('div', { className: 'better-comments__status', tabIndex: -1, role: 'group', ariaLabel: t(APP, 'Status') },
+			verdict,
+			el('div', {}, approve, requestChanges),
+		)
 
 		const list = el('ul', { className: 'better-comments__list' })
 		const filterBox = el('input', { type: 'checkbox', checked: showDone })
@@ -150,6 +174,7 @@
 		const close = el('button', { type: 'button', className: 'better-comments__close', textContent: '×', ariaLabel: t(APP, 'Close comments') })
 		const panel = el('section', { id: 'better-comments-panel', className: 'better-comments__panel', hidden: true, ariaLabel: t(APP, 'Comments') },
 			el('header', {}, el('h2', { textContent: t(APP, 'Comments') }), close),
+			status,
 			filter,
 			list,
 			form,
@@ -175,19 +200,75 @@
 		function showError(message) {
 			error.textContent = message
 			error.hidden = !message
+			// On small screens the whole panel scrolls and the message can be far from the button
+			error.scrollIntoView({ block: 'nearest' })
+		}
+
+		/** Who and when, for comments and decisions */
+		function renderMeta({ author, guest, createdAt, done }) {
+			return el('span', { className: 'better-comments__meta' },
+				el('strong', { textContent: author }),
+				guest ? el('span', { textContent: t(APP, 'Guest') }) : '',
+				done ? el('span', { textContent: '✓ ' + t(APP, 'Done') }) : '',
+				el('time', {
+					dateTime: createdAt,
+					textContent: new Date(createdAt).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }),
+				}),
+			)
+		}
+
+		function renderStatus(decision) {
+			const approved = decision?.status === 'approved'
+			const content = el('p', {}, ...decision ? [
+				el('strong', {
+					className: approved ? 'better-comments__approved' : 'better-comments__changes',
+					textContent: approved ? '✓ ' + t(APP, 'Approved') : t(APP, 'Changes requested'),
+				}),
+				renderMeta(decision),
+			] : [])
+			// Screen readers announce every change, so only touch it for a new decision
+			if (content.innerHTML !== verdict.innerHTML) {
+				verdict.replaceChildren(...content.childNodes)
+			}
+			approve.disabled = approved
+			requestChanges.disabled = Boolean(decision) && !approved
+		}
+
+		async function decide(event, value) {
+			// A double click must not confirm twice, and guests need a name
+			if (event.detail > 1 || (name.isConnected && !name.reportValidity())
+				|| (value === 'approved' && !window.confirm(t(APP, 'Approve this file?')))) {
+				return
+			}
+			// Disabled buttons lose the focus, and the Viewer would get the next key
+			status.focus()
+			const before = [approve.disabled, requestChanges.disabled]
+			approve.disabled = requestChanges.disabled = true
+			showError('')
+			try {
+				await request('PUT', baseUrl + '/status', { path, status: value, version, ...guestName() })
+				rememberName()
+				await load()
+			} catch (failure) {
+				[approve.disabled, requestChanges.disabled] = before
+				showError({
+					409: t(APP, 'The file has changed in the meantime. Please open it again.'),
+					429: tooMany,
+				}[failure.status] ?? t(APP, 'The status could not be changed.'))
+			}
+		}
+
+		const tooMany = t(APP, 'Too many requests in a short time. Please wait a minute.')
+		const guestName = () => name.isConnected && { name: name.value }
+
+		function rememberName() {
+			if (name.isConnected) {
+				localStorage.setItem(NAME_KEY, name.value)
+			}
 		}
 
 		function renderComment(comment) {
-			const meta = el('div', { className: 'better-comments__meta' },
-				el('strong', { textContent: comment.author }),
-				comment.guest ? el('span', { textContent: t(APP, 'Guest') }) : '',
-				comment.done ? el('span', { textContent: '✓ ' + t(APP, 'Done') }) : '',
-				el('time', {
-					dateTime: comment.createdAt,
-					textContent: new Date(comment.createdAt).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }),
-				}),
-			)
-			const item = el('li', { tabIndex: -1, className: comment.done ? 'better-comments__done' : '' }, meta)
+			const item = el('li', { tabIndex: -1, className: comment.done ? 'better-comments__done' : '' }, renderMeta(comment))
 			if (comment.position !== null) {
 				const jump = el('button', {
 					type: 'button',
@@ -227,12 +308,12 @@
 			}
 			if (comment.canSetDone) {
 				addAction(comment.done ? t(APP, 'Reopen') : t(APP, 'Mark as done'),
-					() => request('PUT', baseUrl + '/' + comment.id, { done: !comment.done }),
+					() => request('PUT', commentsUrl + '/' + comment.id, { done: !comment.done }),
 					t(APP, 'The comment could not be changed.'))
 			}
 			if (comment.canDelete) {
 				addAction(t(APP, 'Delete'),
-					async () => window.confirm(t(APP, 'Delete this comment?')) && request('DELETE', baseUrl + '/' + comment.id),
+					async () => window.confirm(t(APP, 'Delete this comment?')) && request('DELETE', commentsUrl + '/' + comment.id),
 					t(APP, 'The comment could not be deleted.'))
 			}
 			item.append(actions)
@@ -263,19 +344,26 @@
 		}
 
 		async function load() {
-			const data = await request('GET', baseUrl + '?path=' + encodeURIComponent(path))
+			const data = await request('GET', commentsUrl + '?path=' + encodeURIComponent(path))
 			timed = data.timed
 			time.hidden = !timed
 			if (data.me !== null) {
 				name.replaceWith(el('p', { className: 'better-comments__hint' }, t(APP, 'Commenting as') + ' ', el('strong', { textContent: data.me })))
 			}
 			comments = data.comments
+			// Complete it once. After that it stays, also when the comments are loaded again
+			if (data.version.startsWith(version)) {
+				version = data.version
+			}
+			renderStatus(version === data.version ? data.status : null)
 			render()
 			button.title = t(APP, 'Comments')
 		}
 
 		button.addEventListener('click', () => toggle(panel.hidden))
 		close.addEventListener('click', () => toggle(false))
+		approve.addEventListener('click', (event) => decide(event, 'approved'))
+		requestChanges.addEventListener('click', (event) => decide(event, 'changes_requested'))
 		filterBox.addEventListener('change', () => {
 			showDone = filterBox.checked
 			render()
@@ -295,20 +383,18 @@
 			submit.disabled = true
 			showError('')
 			try {
-				await request('POST', baseUrl, {
+				await request('POST', commentsUrl, {
 					path,
 					text: text.value,
 					position: timed ? position() : null,
-					...(name.isConnected && { name: name.value }),
+					...guestName(),
 				})
-				if (name.isConnected) {
-					localStorage.setItem(NAME_KEY, name.value)
-				}
+				rememberName()
 				text.value = ''
 				await load()
 			} catch (failure) {
 				showError(failure.status === 429
-					? t(APP, 'Too many comments in a short time. Please wait a minute.')
+					? tooMany
 					: t(APP, 'The comment could not be saved.'))
 			} finally {
 				submit.disabled = false
@@ -329,7 +415,7 @@
 			endedAt = seconds
 		}
 
-		return { root, panel, load, toggle, showTime, setEnded }
+		return { path, root, panel, load, toggle, showTime, setEnded }
 	}
 
 	// Media events do not bubble, but they can be captured
