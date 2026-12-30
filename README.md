@@ -1,12 +1,14 @@
 # Better Comments for Nextcloud
 
 Review comments for images, videos and audio files, right in the Nextcloud Viewer.
-Working title: "Nextcloud Better Comments". Requires Nextcloud 33 to 35.
+Requires Nextcloud 33 to 35.
 
 - A button in the bottom right corner of the Viewer opens the review panel
 - Comments on video and audio carry the exact position (`01:23`). Click it to jump there
 - Visitors of public links can comment with just a name
 - Webhooks: every new comment triggers an HTTP POST with JSON
+
+![Review panel next to a video, comments show their position](screenshots/video.jpg)
 
 ## Installation
 
@@ -106,3 +108,5 @@ git archive --prefix=better_comments/ -o better_comments.tar.gz HEAD
 ## License
 
 AGPL-3.0-or-later
+
+The photos in `screenshots/` are Nextcloud example files, licensed under Creative Commons Attribution.
