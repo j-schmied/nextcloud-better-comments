@@ -88,7 +88,7 @@ class Notifier implements INotifier {
 		// describe() uses the language of the request, but mails are sent without one
 		$name = $comment->getActorType() === ICommentsManager::DELETED_USER ? $l->t('Deleted account') : $review['author'];
 		return [
-			$l->t('{author} commented on {file}'),
+			$review['replyTo'] !== null ? $l->t('{author} replied to a comment on {file}') : $l->t('{author} commented on {file}'),
 			$this->author($id, $name, $review['guest'], $userId, $l),
 			($review['timecode'] !== null ? '[' . $review['timecode'] . '] ' : '') . $review['text'],
 		];

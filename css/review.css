@@ -168,6 +168,31 @@
 	user-select: text;
 }
 
+.better-comments__replies {
+	margin-block-start: 8px;
+	padding-inline-start: 12px;
+	border-inline-start: 2px solid var(--color-border);
+	list-style: none;
+}
+
+.better-comments__replies li {
+	padding: 4px 0;
+	border: none;
+}
+
+.better-comments__reply-to {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	overflow-wrap: anywhere;
+}
+
+.better-comments .better-comments__reply-to button {
+	flex-shrink: 0;
+	margin: 0;
+}
+
 .better-comments__meta {
 	display: flex;
 	flex-wrap: wrap;

@@ -41,6 +41,12 @@ OC.L10N.register(
 	"The file has changed in the meantime. Please open it again.": "Die Datei hat sich inzwischen geändert. Bitte öffnen Sie sie erneut.",
 	"{author} approved {file}": "{author} hat {file} freigegeben",
 	"{author} requested changes to {file}": "{author} hält Änderungen an {file} für nötig",
+	"Reply": "Antworten",
+	"Reply to": "Antwort an",
+	"Cancel reply": "Antwort abbrechen",
+	"Visible to accounts with access to this file, but not to visitors of public links.": "Sichtbar für Konten mit Zugriff auf diese Datei, nicht für Besucher öffentlicher Links.",
+	"{author} replied to a comment on {file}": "{author} hat auf einen Kommentar zu {file} geantwortet",
+	"The comment you are replying to was deleted. Your text will be sent as a new comment.": "Der Kommentar, auf den Sie antworten, wurde gelöscht. Ihr Text wird als neuer Kommentar gesendet.",
 	"%s (guest)": "%s (Gast)",
 	"Guest (public link)": "Gast (öffentlicher Link)"
 },

@@ -14,7 +14,8 @@ use OCP\Notification\IManager;
 use OCP\Notification\INotification;
 
 /**
- * Tells the owner of a file about new comments and decisions, until they open the file.
+ * Tells the owner of a file about new comments and decisions, and everybody in
+ * a thread about replies, until they open the file.
  */
 class NotificationService {
 	public const COMMENT = 'new_comment';
@@ -24,19 +25,19 @@ class NotificationService {
 		private IManager $notificationManager,
 		private IUserManager $userManager,
 		private IAppManager $appManager,
+		private ReviewService $reviewService,
 	) {
 	}
 
 	public function commentAdded(IComment $comment, File $file): void {
-		$owner = $this->owner($file);
-		if ($owner === null
-			|| ($comment->getActorType() === 'users' && $comment->getActorId() === $owner)
-			// The comments app notifies about mentions
-			|| ($this->appManager->isEnabledForUser('comments')
-				&& in_array(['type' => 'user', 'id' => $owner], $comment->getMentions(), true))) {
-			return;
+		$author = $comment->getActorType() === 'users' ? $comment->getActorId() : null;
+		// The comments app notifies about mentions
+		$mentions = $this->appManager->isEnabledForUser('comments') ? $comment->getMentions() : [];
+		foreach (array_unique([$this->owner($file), ...$this->reviewService->getParticipants($comment)]) as $userId) {
+			if ($userId !== null && $userId !== $author && !in_array(['type' => 'user', 'id' => $userId], $mentions, true)) {
+				$this->notify($file, $userId, self::COMMENT, $comment->getId());
+			}
 		}
-		$this->notify($file, $owner, self::COMMENT, $comment->getId());
 	}
 
 	public function statusSet(File $file, ?IUser $author, string $decisionId): void {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- Reply to comments, also as a visitor of a public link. Replies notify the file owner and the accounts in the thread
+- Webhooks for comments have the field `replyTo`
+
 ## 0.3.0
 
 ### Added

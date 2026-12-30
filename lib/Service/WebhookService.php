@@ -41,6 +41,7 @@ class WebhookService {
 			'author' => $review['author'],
 			'guest' => $review['guest'],
 			'comment' => $review['text'],
+			'replyTo' => $review['replyTo'],
 			...$this->describe($file),
 			'position' => $review['timecode'],
 			'positionSeconds' => $review['position'],

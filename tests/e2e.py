@@ -147,6 +147,7 @@ upload("admin", f"{RUN}-private.mp4")
 
 admin, other, guest = Browser("admin", "admin"), Browser(RUN, PASSWORD), Browser()
 clip = f"/{RUN}/clip.mp4"
+SONG, PHOTO = f"/{RUN}/song.mp3", f"/{RUN}/photo.png"
 
 # Accounts
 check("text file has no review", admin.call("GET", query(f"/{RUN}/notes.txt"))[0], 404)
@@ -230,10 +231,49 @@ check("owner is notified about accounts", notifications(), [(f"@{RUN} commented 
 admin.call("GET", query(f"/{RUN}/photo.png"))
 other.call("POST", "/comments", {"path": f"/{RUN}/photo.png", "text": "Please check, @admin"})
 check("one notification for a mention", (notifications(), len(notifications(app="comments"))), ([], 1))
+
+# Replies
+def answer(browser, path, text, to, prefix="", **fields):
+    return browser.call("POST", prefix + "/comments", {"path": path, "text": text, "replyTo": to, **fields})[0]
+
+
+def thread(browser, path, prefix=""):
+    return [(c["text"], c["replyTo"], c["position"]) for c in browser.call("GET", prefix + query(path))[1]["comments"]]
+
+
+http_call("DELETE", HOST + "/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)
+check("guest replies at the position of the comment", (answer(guest, "/clip.mp4", "Which one?", own, f"/s/{folder}", name="Jane", position=5),
+      thread(guest, "/clip.mp4", f"/s/{folder}")), (201, [("Logo missing", None, 83), ("Which one?", own, 83)]))
+check("owner is notified once about a reply", notifications(), [(f"Jane (guest) replied to a comment on {RUN}/clip.mp4", "[01:23] Which one?")])
+check("a reply reopens the comment", [c["done"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]], [False, False])
+reply = next(c for c in admin.call("GET", query(clip))[1]["comments"] if c["replyTo"])
+check("replies are not done on their own", (reply["canSetDone"], reply["done"], reply["canDelete"]), (False, False, True))
+check("no replies to replies", answer(admin, clip, "x", reply["id"]), 404)
+check("no replies to comments on other files", answer(admin, PHOTO, "x", own), 404)
+check("no replies to unknown comments", (answer(admin, clip, "x", "999999999"), answer(admin, clip, "x", "x")), (404, 404))
+check("guests cannot reply to internal comments", answer(guest, "/clip.mp4", "x", native, f"/s/{folder}", name="Jane"), 404)
+check("replies to internal comments stay internal", (answer(admin, clip, "Secret", native), thread(guest, "/clip.mp4", f"/s/{folder}")),
+      (201, [("Logo missing", None, 83), ("Which one?", own, 83)]))
+check("accounts see them", ("Secret", native, 10) in thread(admin, clip), True)
+def native_comment(message):
+    http_call("POST", f"{HOST}/remote.php/dav/comments/files/{file_id}", {"actorType": "users", "verb": "comment", "message": message}, {"Authorization": ADMIN})
+    return next(c["id"] for c in admin.call("GET", query(clip))[1]["comments"] if c["text"] == message)
+
+
+untimed = native_comment("Cuts too fast")
+for text in ("Which ones?", "[0:45] this one", "Will fix"):
+    answer(admin, clip, text, untimed)
+check("replies keep their order", [c["text"] for c in admin.call("GET", query(clip))[1]["comments"][:4]], ["Cuts too fast", "Which ones?", "this one", "Will fix"])
+answer(admin, PHOTO, "Fixed, @" + RUN, mine["id"])
+answer(admin, PHOTO, "Really", mine["id"])
+check("the author of a comment is notified about replies", notifications(RUN, PASSWORD), [(f"@admin replied to a comment on {RUN}/photo.png", "Really")])
+other.call("GET", query(PHOTO))
+answer(other, PHOTO, "Thanks", mine["id"])
+check("own replies notify the others only", (notifications(RUN, PASSWORD), notifications()), ([], [(f"@{RUN} replied to a comment on {RUN}/photo.png", "Thanks")]))
+admin.call("GET", query(PHOTO))
+admin.call("DELETE", f"/comments/{reply['id']}")
+
 # Status
-SONG, PHOTO = f"/{RUN}/song.mp3", f"/{RUN}/photo.png"
-
-
 def decide(browser, path, status, version=None, prefix="", **fields):
     version = version or browser.call("GET", prefix + query(path))[1]["version"]
     return browser.call("PUT", prefix + "/status", {"path": path, "status": status, "version": version, **fields})[0]
@@ -275,24 +315,31 @@ if "files_lock" in occ("app:list", "--enabled"):
           (200, ("approved", "admin", False), 200, ("approved", "admin", False)))
 
 # Deleting
+answer(admin, clip, "Second", own)
 check("others cannot delete", other.call("DELETE", f"/comments/{own}")[0], 403)
+admin.call("PUT", f"/comments/{own}", {"done": True})
 check("author deletes", admin.call("DELETE", f"/comments/{own}")[0], 200)
+orphan = guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"][-1]
+check("replies to a deleted comment stay, and stay done", (orphan["text"], orphan["replyTo"], orphan["position"], orphan["done"]), ("Second", None, 83, True))
+check("and can be reopened", (admin.call("PUT", f"/comments/{orphan['id']}", {"done": False})[0], [c["done"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]]), (200, [False]))
 check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comment['id']}")[0], 200)
 
 for item in (editable, readonly):
     api("DELETE", "/" + item["id"], None)
 
 # Webhooks
+REPLIES = ["Cuts too fast", "Which ones?", "this one", "Will fix", "Secret", f"Fixed, @{RUN}", "Really", "Thanks", "Second"]
 decisions = [hook for hook in received() if hook["event"] != "comment.created" and hook["fileName"] != "clip.mp4"]
 check("one webhook per decision", [(hook["event"], hook["author"], hook["guest"], hook["fileName"]) for hook in decisions],
       [("file.changes_requested", "Jane Doe", True, "song.mp3"), ("file.approved", "Jane Doe", True, "song.mp3"),
        ("file.approved", RUN, False, "photo.png"), ("file.changes_requested", "admin", False, "song.mp3")])
 hooks = [hook for hook in received() if hook["event"] == "comment.created"]
-check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Mine", "Please check, @admin", "Too loud", "[1:05] nice", "internal"])
+check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), sorted(["Logo missing", "Mine", "Please check, @admin", "Too loud", "[1:05] nice", "internal", *REPLIES, "Which one?"]))
 hooks = {hook["comment"]: hook for hook in hooks}
 hook = hooks["Too loud"]
 check("webhook payload", {k: hook[k] for k in ("event", "author", "guest", "fileName", "position", "positionSeconds")},
       {"event": "comment.created", "author": "Jane Doe", "guest": True, "fileName": "song.mp3", "position": "1:01:01", "positionSeconds": 3661})
+check("webhooks name the comment of a reply", (hook["replyTo"], hooks["Which one?"]["replyTo"], hooks["Which one?"]["position"]), (None, own, "01:23"))
 check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
 queued = sorted(retries() - queued, key=int)
 check("failed deliveries are queued", len(queued), len(received()))
@@ -302,8 +349,8 @@ for job in queued:
     occ("background-job:execute", "--force-execute", job)
 retried = [hook for hook in (json.loads(line) for line in docker("cat", "/tmp/retried").splitlines())
            if hook["event"] == "comment.created" or hook["fileName"] != "clip.mp4"]
-# "Logo missing" and "Too loud" were deleted above, the first two decisions were for an old version
-check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *decisions[2:]), key=lambda h: h["id"]))
+# "Logo missing", "Which one?" and "Too loud" were deleted above, the first two decisions were for an old version
+check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *(hooks[text] for text in REPLIES), *decisions[2:]), key=lambda h: h["id"]))
 check("webhook URLs are hidden", "127.0.0.1" in occ("config:list", "better_comments"), False)
 
 # A new account with the same id is somebody else
@@ -316,7 +363,8 @@ statuses = [guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "t
 check("guests are rate limited", statuses[-1], 429)
 pending = notifications()
 check("one notification per comment", (len(pending), pending[0][0]), (statuses.count(201), f"Spam (guest) commented on {RUN}/clip.mp4"))
-latest = guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"][-1]
+latest = guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]
+latest = max(latest, key=lambda c: int(c["id"]))
 admin.call("DELETE", f"/comments/{latest['id']}")
 # Nextcloud cleans up while it answers the first request
 check("deleting a comment removes only its notification", (notifications(), notifications()), (pending[1:], pending[1:]))

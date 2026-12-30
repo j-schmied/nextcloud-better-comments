@@ -123,6 +123,8 @@
 	function createReview(path, version) {
 		let timed = false
 		let comments = []
+		/** The comment being replied to, if any */
+		let replyTo = null
 
 		const media = () => document.querySelector('#viewer .viewer__file--active :is(video, audio), #viewer :is(video, audio).viewer__file--active')
 		// The Viewer rewinds media that has played to the end
@@ -164,12 +166,18 @@
 		})
 		const time = el('span', { className: 'better-comments__time', hidden: true })
 		const submit = el('button', { type: 'submit', className: 'primary', textContent: t(APP, 'Send') })
+		const hint = el('p', { id: 'better-comments-hint', className: 'better-comments__hint' })
+		text.setAttribute('aria-describedby', hint.id)
+		const replyName = el('strong')
+		const cancelReply = el('button', { type: 'button', className: 'better-comments__link', textContent: t(APP, 'Cancel reply') })
+		const reply = el('div', { className: 'better-comments__reply-to', hidden: true }, el('span', {}, t(APP, 'Reply to') + ' ', replyName), cancelReply)
 		const form = el('form', { className: 'better-comments__form' },
 			name,
+			reply,
 			text,
 			error,
 			el('div', { className: 'better-comments__actions' }, time, submit),
-			el('p', { className: 'better-comments__hint', textContent: t(APP, 'Visible to everyone with access to this file, including visitors of public links.') }),
+			hint,
 		)
 		const close = el('button', { type: 'button', className: 'better-comments__close', textContent: '×', ariaLabel: t(APP, 'Close comments') })
 		const panel = el('section', { id: 'better-comments-panel', className: 'better-comments__panel', hidden: true, ariaLabel: t(APP, 'Comments') },
@@ -191,6 +199,18 @@
 			if (focus) {
 				(visible ? (name.isConnected && !name.value ? name : text) : button).focus()
 			}
+		}
+
+		function setReplyTo(comment) {
+			replyTo = comment
+			reply.hidden = !comment
+			replyName.textContent = comment?.author ?? ''
+			text.ariaLabel = comment ? t(APP, 'Reply to') + ' ' + comment.author : t(APP, 'Write a comment …')
+			// Replies belong to the position of their comment
+			time.hidden = !timed || Boolean(comment)
+			hint.textContent = comment?.internal
+				? t(APP, 'Visible to accounts with access to this file, but not to visitors of public links.')
+				: t(APP, 'Visible to everyone with access to this file, including visitors of public links.')
 		}
 
 		function showTime() {
@@ -267,9 +287,10 @@
 			}
 		}
 
-		function renderComment(comment) {
+		function renderComment(comment, parent = null) {
 			const item = el('li', { tabIndex: -1, className: comment.done ? 'better-comments__done' : '' }, renderMeta(comment))
-			if (comment.position !== null) {
+			// Replies have the position of their comment
+			if (comment.position !== null && comment.position !== parent?.position) {
 				const jump = el('button', {
 					type: 'button',
 					className: 'better-comments__time',
@@ -298,11 +319,20 @@
 						if (await action() === false) {
 							return
 						}
-						await load()
 						showError('')
+						await load()
 					} catch {
 						showError(failed)
 					}
+				})
+				actions.append(link)
+			}
+			if (!comment.replyTo && !comment.done) {
+				const link = el('button', { type: 'button', className: 'better-comments__link', textContent: t(APP, 'Reply') })
+				link.addEventListener('click', () => {
+					showError('')
+					setReplyTo(comment)
+					text.focus()
 				})
 				actions.append(link)
 			}
@@ -317,19 +347,31 @@
 					t(APP, 'The comment could not be deleted.'))
 			}
 			item.append(actions)
+			const replies = comments.filter((other) => other.replyTo === comment.id)
+			if (replies.length) {
+				item.append(el('ul', { className: 'better-comments__replies' }, ...replies.map((other) => renderComment(other, comment))))
+			}
 			return item
 		}
 
 		function render() {
-			const open = comments.filter((comment) => !comment.done)
-			const visible = showDone ? comments : open
+			const threads = comments.filter((comment) => !comment.replyTo)
+			const open = threads.filter((comment) => !comment.done)
+			const visible = showDone ? threads : open
+			if (!threads.some((comment) => comment.id === replyTo?.id)) {
+				// A draft may have been meant for accounts only
+				if (replyTo && text.value.trim()) {
+					showError(t(APP, 'The comment you are replying to was deleted. Your text will be sent as a new comment.'))
+				}
+				setReplyTo(null)
+			}
 			const focused = [...list.children].findIndex((item) => item.contains(document.activeElement))
-			list.replaceChildren(...visible.map(renderComment))
+			list.replaceChildren(...visible.map((comment) => renderComment(comment)))
 			if (!visible.length) {
 				list.append(el('li', {
 					tabIndex: -1,
 					className: 'better-comments__empty',
-					textContent: comments.length ? t(APP, 'No open comments') : t(APP, 'No comments yet'),
+					textContent: threads.length ? t(APP, 'No open comments') : t(APP, 'No comments yet'),
 				}))
 			}
 			if (focused !== -1) {
@@ -337,8 +379,8 @@
 				// Not the button, or a held Enter key would go through all comments
 				(list.children[focused] ?? list.lastElementChild).focus()
 			}
-			filter.hidden = open.length === comments.length
-			filterLabel.textContent = t(APP, 'Show done ({count})', { count: comments.length - open.length })
+			filter.hidden = open.length === threads.length
+			filterLabel.textContent = t(APP, 'Show done ({count})', { count: threads.length - open.length })
 			count.textContent = open.length || ''
 			button.ariaLabel = n(APP, '%n open comment', '%n open comments', open.length)
 		}
@@ -346,7 +388,6 @@
 		async function load() {
 			const data = await request('GET', commentsUrl + '?path=' + encodeURIComponent(path))
 			timed = data.timed
-			time.hidden = !timed
 			if (data.me !== null) {
 				name.replaceWith(el('p', { className: 'better-comments__hint' }, t(APP, 'Commenting as') + ' ', el('strong', { textContent: data.me })))
 			}
@@ -362,6 +403,10 @@
 
 		button.addEventListener('click', () => toggle(panel.hidden))
 		close.addEventListener('click', () => toggle(false))
+		cancelReply.addEventListener('click', () => {
+			setReplyTo(null)
+			text.focus()
+		})
 		approve.addEventListener('click', (event) => decide(event, 'approved'))
 		requestChanges.addEventListener('click', (event) => decide(event, 'changes_requested'))
 		filterBox.addEventListener('change', () => {
@@ -378,24 +423,38 @@
 			setTimeout(() => document.querySelector('#viewer .play-pause-icons__pause')?.closest('button').click(), 100)
 		})
 
+		// The second click of a double click would skip the warning about a deleted comment
+		submit.addEventListener('click', (event) => event.detail > 1 && event.preventDefault())
 		form.addEventListener('submit', async (event) => {
 			event.preventDefault()
 			submit.disabled = true
 			showError('')
+			const sent = { text: text.value, replyTo }
 			try {
 				await request('POST', commentsUrl, {
 					path,
-					text: text.value,
+					text: sent.text,
 					position: timed ? position() : null,
+					replyTo: replyTo?.id,
 					...guestName(),
 				})
 				rememberName()
-				text.value = ''
+				// The next comment may have been started while this one was sent.
+				// It keeps its target, or a text meant for accounts only would become public
+				if (text.value === sent.text) {
+					text.value = ''
+					if (replyTo === sent.replyTo) {
+						setReplyTo(null)
+					}
+				}
 				await load()
 			} catch (failure) {
 				showError(failure.status === 429
 					? tooMany
 					: t(APP, 'The comment could not be saved.'))
+				if (failure.status === 404 && replyTo) {
+					await load().catch(() => {})
+				}
 			} finally {
 				submit.disabled = false
 			}

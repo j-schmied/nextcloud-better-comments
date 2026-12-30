@@ -66,10 +66,11 @@ class ReviewController extends Controller {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	#[FrontpageRoute(verb: 'POST', url: '/comments')]
-	public function create(string $path, string $text, ?int $position = null): JSONResponse {
+	public function create(string $path, string $text, ?int $position = null, ?string $replyTo = null): JSONResponse {
 		try {
 			$file = $this->reviewService->getMedia($this->rootFolder->getUserFolder($this->user->getUID()), $path);
-			$this->reviewService->add($file, $this->user, '', $text, $position);
+			$parent = $replyTo !== null ? $this->reviewService->getParent($file, $replyTo, false) : null;
+			$this->reviewService->add($file, $this->user, '', $text, $position, $parent);
 		} catch (NotFoundException|NotPermittedException) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);
 		} catch (\InvalidArgumentException|MessageTooLongException) {

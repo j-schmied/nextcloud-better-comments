@@ -5,6 +5,7 @@ Requires Nextcloud 33 to 35.
 
 - A button in the bottom right corner of the Viewer opens the review panel
 - Comments on video and audio carry the exact position (`01:23`). Click it to jump there
+- Reply to comments
 - Mark comments as done, the panel then shows only the open ones
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public links can comment and decide with just a name
@@ -43,8 +44,10 @@ Review comments are regular Nextcloud comments, so they also show up in the side
 | Accounts with access to the file | all comments | yes | all comments if they may edit the file, otherwise their own | own comments; guest comments if they may edit the file |
 | Visitors of a public link | comments made in the review panel | yes, also on read-only links | no, but they see it | no |
 
-Comments written in the regular sidebar stay hidden from public links.
-The sidebar does not show which comments are done.
+Comments written in the regular sidebar stay hidden from public links, and so do replies to them.
+Replies belong to a comment and are done together with it. A reply to a done comment opens it again.
+If the comment is deleted, its replies stay as comments of their own.
+The sidebar shows replies like any other comment, and it does not show which comments are done.
 Password protected links require the password first, and file drops never show comments.
 Guests are limited to 10 comments and 30 decisions per minute and IP address. Guest names are not verified.
 
@@ -59,7 +62,8 @@ versions apart, so renaming or locking it is fine.
 ## Notifications
 
 The owner of a file gets a Nextcloud notification when somebody else comments on it, in the
-review panel or in the regular sidebar, approves it or requests changes. Opening the file in the Viewer clears its notifications.
+review panel or in the regular sidebar, approves it or requests changes. Accounts that wrote a
+comment or replied to it get one about further replies. Opening the file in the Viewer clears its notifications.
 For files the Viewer cannot open, dismiss them by hand.
 
 Files in team folders and on external storages have no owner to notify. Use a webhook there.
@@ -82,6 +86,7 @@ Separate several URLs with spaces. Comments on media files from the regular side
   "author": "Jane Doe",
   "guest": true,
   "comment": "The logo is cut off",
+  "replyTo": null,
   "fileName": "clip.mp4",
   "fileType": "video/mp4",
   "fileUrl": "https://cloud.example.com/f/1234",
@@ -91,11 +96,13 @@ Separate several URLs with spaces. Comments on media files from the regular side
 }
 ```
 
+`replyTo` is the `id` of the comment that a reply belongs to. If that comment has a position, its replies get the same.
+
 `position` and `positionSeconds` are `null` for images and for sidebar comments that do not
 start with a time such as `[01:23]`. `fileUrl` needs an account with access to the file.
 
-Decisions are sent as `file.approved` or `file.changes_requested`, without `comment`, `position` and
-`positionSeconds`. Check `event` before you use the other fields:
+Decisions are sent as `file.approved` or `file.changes_requested`, without `comment`, `replyTo`,
+`position` and `positionSeconds`. Check `event` before you use the other fields:
 
 ```json
 {

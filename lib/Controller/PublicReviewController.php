@@ -92,10 +92,11 @@ class PublicReviewController extends PublicShareController {
 	#[PublicPage]
 	#[AnonRateLimit(limit: 10, period: 60)]
 	#[FrontpageRoute(verb: 'POST', url: '/s/{token}/comments')]
-	public function create(string $path, string $text, string $name = '', ?int $position = null): JSONResponse {
+	public function create(string $path, string $text, string $name = '', ?int $position = null, ?string $replyTo = null): JSONResponse {
 		try {
 			$file = $this->reviewService->getMedia($this->share->getNode(), $path);
-			$this->reviewService->add($file, $this->userSession->getUser(), $name, $text, $position);
+			$parent = $replyTo !== null ? $this->reviewService->getParent($file, $replyTo, true) : null;
+			$this->reviewService->add($file, $this->userSession->getUser(), $name, $text, $position, $parent);
 		} catch (NotFoundException|NotPermittedException) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);
 		} catch (\InvalidArgumentException|MessageTooLongException) {
