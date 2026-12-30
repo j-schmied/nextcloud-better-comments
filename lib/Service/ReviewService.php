@@ -7,10 +7,12 @@ namespace OCA\BetterComments\Service;
 use OCA\BetterComments\AppInfo\Application;
 use OCP\Comments\IComment;
 use OCP\Comments\ICommentsManager;
+use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
+use OCP\IDBConnection;
 use OCP\IL10N;
 use OCP\IUser;
 use OCP\IUserManager;
@@ -21,11 +23,13 @@ use OCP\IUserManager;
  */
 class ReviewService {
 	private const MAX_POSITION = 999 * 3600;
+	private const DONE_TABLE = 'better_comments_done';
 
 	public function __construct(
 		private ICommentsManager $commentsManager,
 		private IUserManager $userManager,
 		private IL10N $l10n,
+		private IDBConnection $db,
 	) {
 	}
 
@@ -57,7 +61,10 @@ class ReviewService {
 			fn (IComment $comment): bool => $comment->getVerb() === 'comment'
 				&& (!$publicOnly || isset($comment->getMetaData()[Application::APP_ID])),
 		);
+		$done = $this->getDone($file);
 		$result = array_map(fn (IComment $comment): array => $this->describe($comment, $file) + [
+			'done' => in_array((int)$comment->getId(), $done, true),
+			'canSetDone' => !$publicOnly && $viewer !== null && $this->canSetDone($comment, $file, $viewer),
 			'canDelete' => !$publicOnly && $viewer !== null && $this->canDelete($comment, $file, $viewer),
 		], array_values($comments));
 		usort($result, static fn (array $a, array $b): int => [$a['position'] ?? -1, (int)$a['id']] <=> [$b['position'] ?? -1, (int)$b['id']]);
@@ -99,6 +106,45 @@ class ReviewService {
 			return $comment->getActorId() === $user->getUID();
 		}
 		return $this->guestName($comment) !== null && $file->isUpdateable();
+	}
+
+	/**
+	 * Whoever may edit the file works through the comments. Authors can take back their own.
+	 */
+	public function canSetDone(IComment $comment, File $file, IUser $user): bool {
+		return $file->isUpdateable() || ($comment->getActorType() === 'users' && $comment->getActorId() === $user->getUID());
+	}
+
+	/**
+	 * shortcut: rows of deleted comments stay, two numbers each. Ids are never
+	 * reused, so clean them up only if the table ever gets large.
+	 */
+	public function setDone(IComment $comment, bool $done): void {
+		if ($done) {
+			$this->db->insertIgnoreConflict(self::DONE_TABLE, [
+				'comment_id' => (int)$comment->getId(),
+				'file_id' => (int)$comment->getObjectId(),
+			]);
+			return;
+		}
+		$query = $this->db->getQueryBuilder();
+		$query->delete(self::DONE_TABLE)
+			->where($query->expr()->eq('comment_id', $query->createNamedParameter((int)$comment->getId(), IQueryBuilder::PARAM_INT)))
+			->executeStatement();
+	}
+
+	/**
+	 * @return list<int> ids of the comments that are done
+	 */
+	private function getDone(File $file): array {
+		$query = $this->db->getQueryBuilder();
+		$result = $query->select('comment_id')
+			->from(self::DONE_TABLE)
+			->where($query->expr()->eq('file_id', $query->createNamedParameter($file->getId(), IQueryBuilder::PARAM_INT)))
+			->executeQuery();
+		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
+		$result->closeCursor();
+		return $ids;
 	}
 
 	/**

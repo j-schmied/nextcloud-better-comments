@@ -12,6 +12,7 @@ use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\Comments\IComment;
 use OCP\Comments\ICommentsManager;
 use OCP\Comments\MessageTooLongException;
 use OCP\Comments\NotFoundException as CommentNotFoundException;
@@ -71,17 +72,24 @@ class ReviewController extends Controller {
 	}
 
 	#[NoAdminRequired]
-	#[FrontpageRoute(verb: 'DELETE', url: '/comments/{id}', requirements: ['id' => '\d+'])]
-	public function destroy(string $id): JSONResponse {
-		try {
-			$comment = $this->commentsManager->get($id);
-		} catch (CommentNotFoundException|\InvalidArgumentException) {
+	#[FrontpageRoute(verb: 'PUT', url: '/comments/{id}', requirements: ['id' => '\d+'])]
+	public function update(string $id, bool $done): JSONResponse {
+		[$comment, $file] = $this->find($id);
+		if ($comment === null) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);
 		}
-		$file = $comment->getObjectType() === 'files' && $comment->getVerb() === 'comment'
-			? $this->rootFolder->getUserFolder($this->user->getUID())->getFirstNodeById((int)$comment->getObjectId())
-			: null;
-		if (!$file instanceof File) {
+		if (!$this->reviewService->canSetDone($comment, $file, $this->user)) {
+			return new JSONResponse([], Http::STATUS_FORBIDDEN);
+		}
+		$this->reviewService->setDone($comment, $done);
+		return new JSONResponse([]);
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'DELETE', url: '/comments/{id}', requirements: ['id' => '\d+'])]
+	public function destroy(string $id): JSONResponse {
+		[$comment, $file] = $this->find($id);
+		if ($comment === null) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);
 		}
 		if (!$this->reviewService->canDelete($comment, $file, $this->user)) {
@@ -89,5 +97,26 @@ class ReviewController extends Controller {
 		}
 		$this->commentsManager->delete($id);
 		return new JSONResponse([]);
+	}
+
+	/**
+	 * @return array{IComment, File}|array{null, null} null if the user has no access to the comment
+	 */
+	private function find(string $id): array {
+		try {
+			$comment = $this->commentsManager->get($id);
+		} catch (CommentNotFoundException|\InvalidArgumentException) {
+			return [null, null];
+		}
+		$found = [null, null];
+		if ($comment->getObjectType() === 'files' && $comment->getVerb() === 'comment') {
+			// Several shares can lead to the same file. The one with the most permissions counts
+			foreach ($this->rootFolder->getUserFolder($this->user->getUID())->getById((int)$comment->getObjectId()) as $file) {
+				if ($file instanceof File && ($found[1] === null || $file->isUpdateable())) {
+					$found = [$comment, $file];
+				}
+			}
+		}
+		return $found;
 	}
 }

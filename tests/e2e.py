@@ -177,29 +177,52 @@ check("link without reshare permission", guest.call("GET", f"/s/{reshare}" + que
 api("DELETE", "/" + internal["id"], None)
 check("no CSRF token", http_call("POST", f"{BASE}{APP}/s/{folder}/comments", {"path": "/clip.mp4", "text": "x", "name": "x"})[0], 412)
 
+# Done
+check("done for guests, too", (admin.call("PUT", f"/comments/{comment['id']}", {"done": True})[0],
+      [c["done"] for c in guest.call("GET", f"/s/{folder}" + query("/song.mp3"))[1]["comments"]]), (200, [True]))
+check("marking twice is fine", admin.call("PUT", f"/comments/{comment['id']}", {"done": True})[0], 200)
+native, own = (c["id"] for c in data["comments"])
+admin.call("PUT", f"/comments/{native}", {"done": True})
+check("done per comment", [(c["done"], c["canSetDone"]) for c in admin.call("GET", query(clip))[1]["comments"]], [(True, True), (False, True)])
+check("done sidebar comment stays internal", [(c["text"], c["canSetDone"]) for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]], [("Logo missing", False)])
+admin.call("PUT", f"/comments/{native}", {"done": False})
+check("reopened", [c["done"] for c in admin.call("GET", query(clip))[1]["comments"]], [False, False])
+check("others cannot mark as done", other.call("PUT", f"/comments/{own}", {"done": True})[0], 404)
+check("guests cannot mark as done", guest.call("PUT", f"/comments/{own}", {"done": True})[0], 401)
+readonly = api("POST", "", {"path": f"/{RUN}", "shareType": 0, "shareWith": RUN, "permissions": 1})
+shared = next(c for c in other.call("GET", query(clip))[1]["comments"] if c["id"] == own)
+check("read-only account cannot mark as done", (shared["canSetDone"], other.call("PUT", f"/comments/{own}", {"done": True})[0]), (False, 403))
+other.call("POST", "/comments", {"path": f"/{RUN}/photo.png", "text": "Mine"})
+mine = next(c for c in other.call("GET", query(f"/{RUN}/photo.png"))[1]["comments"] if c["text"] == "Mine")
+check("except for own comments", (mine["canSetDone"], other.call("PUT", f"/comments/{mine['id']}", {"done": True})[0]), (True, 200))
+editable = api("POST", "", {"path": clip, "shareType": 0, "shareWith": RUN, "permissions": 3})
+shared = next(c for c in other.call("GET", query(editable["file_target"]))[1]["comments"] if c["id"] == own)
+check("the share with more permissions counts", (shared["canSetDone"], other.call("PUT", f"/comments/{own}", {"done": True})[0]), (True, 200))
+for item in (editable, readonly):
+    api("DELETE", "/" + item["id"], None)
+
 # Deleting
-own = data["comments"][1]["id"]
 check("others cannot delete", other.call("DELETE", f"/comments/{own}")[0], 404)
 check("author deletes", admin.call("DELETE", f"/comments/{own}")[0], 200)
 check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comment['id']}")[0], 200)
 
 # Webhooks
 hooks = received()
-check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Too loud", "[1:05] nice", "internal"])
+check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), ["Logo missing", "Mine", "Too loud", "[1:05] nice", "internal"])
 hooks = {hook["comment"]: hook for hook in hooks}
 hook = hooks["Too loud"]
 check("webhook payload", {k: hook[k] for k in ("event", "author", "guest", "fileName", "position", "positionSeconds")},
       {"event": "comment.created", "author": "Jane Doe", "guest": True, "fileName": "song.mp3", "position": "1:01:01", "positionSeconds": 3661})
 check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
 queued = sorted(retries() - queued, key=int)
-check("failed deliveries are queued", len(queued), 4)
+check("failed deliveries are queued", len(queued), 5)
 docker("sh", "-c", "sed 's#/tmp/hooks#/tmp/retried#' /tmp/hook.php > /tmp/retry.php; rm -f /tmp/retried")
 docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
 for job in queued:
     occ("background-job:execute", "--force-execute", job)
 retried = [json.loads(line) for line in docker("cat", "/tmp/retried").splitlines()]
 # "Logo missing" and "Too loud" were deleted above
-check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"]), key=lambda h: h["id"]))
+check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"]), key=lambda h: h["id"]))
 check("webhook URLs are hidden", "127.0.0.1" in occ("config:list", "better_comments"), False)
 
 # Rate limit last, it blocks this address for a minute

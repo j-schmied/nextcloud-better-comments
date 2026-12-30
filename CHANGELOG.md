@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- Mark comments as done. The panel shows the open ones, done ones on request
+
 ## 0.1.0
 
 ### Added

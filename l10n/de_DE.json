@@ -14,10 +14,16 @@
 		"Delete": "Löschen",
 		"Delete this comment?": "Diesen Kommentar löschen?",
 		"The comment could not be deleted.": "Der Kommentar konnte nicht gelöscht werden.",
+		"The comment could not be changed.": "Der Kommentar konnte nicht geändert werden.",
+		"Mark as done": "Als erledigt markieren",
+		"Reopen": "Wieder öffnen",
+		"Done": "Erledigt",
+		"Show done ({count})": "Erledigte anzeigen ({count})",
+		"No open comments": "Keine offenen Kommentare",
 		"No comments yet": "Noch keine Kommentare",
-		"_%n comment_::_%n comments_": [
-			"%n Kommentar",
-			"%n Kommentare"
+		"_%n open comment_::_%n open comments_": [
+			"%n offener Kommentar",
+			"%n offene Kommentare"
 		],
 		"Too many comments in a short time. Please wait a minute.": "Zu viele Kommentare in kurzer Zeit. Bitte eine Minute warten.",
 		"The comment could not be saved.": "Der Kommentar konnte nicht gespeichert werden.",

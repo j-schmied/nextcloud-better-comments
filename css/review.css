@@ -83,6 +83,27 @@
 	font-size: 22px;
 }
 
+.better-comments__filter {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 16px 0;
+	cursor: pointer;
+}
+
+.better-comments .better-comments__filter input {
+	width: 16px;
+	height: 16px;
+	min-height: 0;
+	margin: 0;
+	cursor: pointer;
+}
+
+.better-comments .better-comments__filter input:focus-visible {
+	outline: 2px solid var(--color-main-text);
+	outline-offset: 2px;
+}
+
 .better-comments__list {
 	flex: 1;
 	overflow-y: auto;
@@ -115,6 +136,7 @@
 }
 
 .better-comments__meta span,
+.better-comments__done p,
 .better-comments__meta time,
 .better-comments__hint,
 .better-comments__empty {
@@ -135,7 +157,12 @@
 	font-weight: bold;
 }
 
-.better-comments .better-comments__delete {
+.better-comments__links {
+	display: flex;
+	gap: 16px;
+}
+
+.better-comments .better-comments__link {
 	min-height: 0;
 	margin: 4px 0 0;
 	padding: 0;

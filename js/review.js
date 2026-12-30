@@ -20,6 +20,9 @@
 	/** The review of the file currently shown, replaced whenever the Viewer shows another one */
 	let review = null
 
+	/** Kept while switching between files */
+	let showDone = false
+
 	// The Viewer has no events for "file shown", but callers go through open()
 	const open = viewer.open
 	viewer.open = function(options = {}) {
@@ -103,6 +106,7 @@
 
 	function createReview(path) {
 		let timed = false
+		let comments = []
 
 		const media = () => document.querySelector('#viewer .viewer__file--active :is(video, audio), #viewer :is(video, audio).viewer__file--active')
 		// The Viewer rewinds media that has played to the end
@@ -114,6 +118,9 @@
 		button.append(count)
 
 		const list = el('ul', { className: 'better-comments__list' })
+		const filterBox = el('input', { type: 'checkbox', checked: showDone })
+		const filterLabel = el('span')
+		const filter = el('label', { className: 'better-comments__filter', hidden: true }, filterBox, filterLabel)
 		const error = el('p', { className: 'better-comments__error', role: 'alert', hidden: true })
 		const name = el('input', {
 			type: 'text',
@@ -143,6 +150,7 @@
 		const close = el('button', { type: 'button', className: 'better-comments__close', textContent: '×', ariaLabel: t(APP, 'Close comments') })
 		const panel = el('section', { id: 'better-comments-panel', className: 'better-comments__panel', hidden: true, ariaLabel: t(APP, 'Comments') },
 			el('header', {}, el('h2', { textContent: t(APP, 'Comments') }), close),
+			filter,
 			list,
 			form,
 		)
@@ -173,12 +181,13 @@
 			const meta = el('div', { className: 'better-comments__meta' },
 				el('strong', { textContent: comment.author }),
 				comment.guest ? el('span', { textContent: t(APP, 'Guest') }) : '',
+				comment.done ? el('span', { textContent: '✓ ' + t(APP, 'Done') }) : '',
 				el('time', {
 					dateTime: comment.createdAt,
 					textContent: new Date(comment.createdAt).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }),
 				}),
 			)
-			const item = el('li', {}, meta)
+			const item = el('li', { tabIndex: -1, className: comment.done ? 'better-comments__done' : '' }, meta)
 			if (comment.position !== null) {
 				const jump = el('button', {
 					type: 'button',
@@ -196,23 +205,61 @@
 				item.append(jump)
 			}
 			item.append(el('p', { textContent: comment.text }))
-			if (comment.canDelete) {
-				const remove = el('button', { type: 'button', className: 'better-comments__delete', textContent: t(APP, 'Delete') })
-				remove.addEventListener('click', async () => {
-					if (!window.confirm(t(APP, 'Delete this comment?'))) {
+			const actions = el('div', { className: 'better-comments__links' })
+			const addAction = (label, action, failed) => {
+				const link = el('button', { type: 'button', className: 'better-comments__link', textContent: label })
+				link.addEventListener('click', async (event) => {
+					// After the first click of a double click, the next comment may be under the pointer
+					if (event.detail > 1) {
 						return
 					}
 					try {
-						await request('DELETE', baseUrl + '/' + comment.id)
+						if (await action() === false) {
+							return
+						}
 						await load()
 						showError('')
 					} catch {
-						showError(t(APP, 'The comment could not be deleted.'))
+						showError(failed)
 					}
 				})
-				item.append(remove)
+				actions.append(link)
 			}
+			if (comment.canSetDone) {
+				addAction(comment.done ? t(APP, 'Reopen') : t(APP, 'Mark as done'),
+					() => request('PUT', baseUrl + '/' + comment.id, { done: !comment.done }),
+					t(APP, 'The comment could not be changed.'))
+			}
+			if (comment.canDelete) {
+				addAction(t(APP, 'Delete'),
+					async () => window.confirm(t(APP, 'Delete this comment?')) && request('DELETE', baseUrl + '/' + comment.id),
+					t(APP, 'The comment could not be deleted.'))
+			}
+			item.append(actions)
 			return item
+		}
+
+		function render() {
+			const open = comments.filter((comment) => !comment.done)
+			const visible = showDone ? comments : open
+			const focused = [...list.children].findIndex((item) => item.contains(document.activeElement))
+			list.replaceChildren(...visible.map(renderComment))
+			if (!visible.length) {
+				list.append(el('li', {
+					tabIndex: -1,
+					className: 'better-comments__empty',
+					textContent: comments.length ? t(APP, 'No open comments') : t(APP, 'No comments yet'),
+				}))
+			}
+			if (focused !== -1) {
+				// Otherwise the Viewer would get the next key, and Delete deletes the file.
+				// Not the button, or a held Enter key would go through all comments
+				(list.children[focused] ?? list.lastElementChild).focus()
+			}
+			filter.hidden = open.length === comments.length
+			filterLabel.textContent = t(APP, 'Show done ({count})', { count: comments.length - open.length })
+			count.textContent = open.length || ''
+			button.ariaLabel = n(APP, '%n open comment', '%n open comments', open.length)
 		}
 
 		async function load() {
@@ -222,17 +269,17 @@
 			if (data.me !== null) {
 				name.replaceWith(el('p', { className: 'better-comments__hint' }, t(APP, 'Commenting as') + ' ', el('strong', { textContent: data.me })))
 			}
-			list.replaceChildren(...data.comments.map(renderComment))
-			if (!data.comments.length) {
-				list.append(el('li', { className: 'better-comments__empty', textContent: t(APP, 'No comments yet') }))
-			}
-			count.textContent = data.comments.length || ''
-			button.ariaLabel = n(APP, '%n comment', '%n comments', data.comments.length)
+			comments = data.comments
+			render()
 			button.title = t(APP, 'Comments')
 		}
 
 		button.addEventListener('click', () => toggle(panel.hidden))
 		close.addEventListener('click', () => toggle(false))
+		filterBox.addEventListener('change', () => {
+			showDone = filterBox.checked
+			render()
+		})
 		form.addEventListener('focusin', () => {
 			// Freeze the position the comment is about
 			if (timed) {

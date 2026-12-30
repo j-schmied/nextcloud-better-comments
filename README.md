@@ -5,6 +5,7 @@ Requires Nextcloud 33 to 35.
 
 - A button in the bottom right corner of the Viewer opens the review panel
 - Comments on video and audio carry the exact position (`01:23`). Click it to jump there
+- Mark comments as done, the panel then shows only the open ones
 - Visitors of public links can comment with just a name
 - Webhooks: every new comment triggers an HTTP POST with JSON
 
@@ -35,12 +36,13 @@ Neither have photos that other people added to a shared album in the Photos app.
 
 Review comments are regular Nextcloud comments, so they also show up in the sidebar.
 
-| | Reads | Writes | Deletes |
-|---|---|---|---|
-| Accounts with access to the file | all comments | yes | own comments; guest comments if they may edit the file |
-| Visitors of a public link | comments made in the review panel | yes, also on read-only links | no |
+| | Reads | Writes | Marks as done | Deletes |
+|---|---|---|---|---|
+| Accounts with access to the file | all comments | yes | all comments if they may edit the file, otherwise their own | own comments; guest comments if they may edit the file |
+| Visitors of a public link | comments made in the review panel | yes, also on read-only links | no, but they see it | no |
 
 Comments written in the regular sidebar stay hidden from public links.
+The sidebar does not show which comments are done.
 Password protected links require the password first, and file drops never show comments.
 Guests are limited to 10 comments per minute and IP address. Guest names are not verified.
 

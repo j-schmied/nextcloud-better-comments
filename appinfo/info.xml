@@ -10,15 +10,17 @@
 
 - Comment on images, videos and audio files
 - Video and audio comments carry the exact position (minute:second), click it to jump there
+- Mark comments as done and see only the open ones
 - Visitors of public share links can comment without an account
 - Webhooks: every new comment can trigger an HTTP POST with JSON]]></description>
 	<description lang="de"><![CDATA[Ergänzt den Nextcloud Viewer um ein Review-Panel.
 
 - Bilder, Videos und Audiodateien kommentieren
 - Video- und Audio-Kommentare enthalten die genaue Stelle (Minute:Sekunde), ein Klick springt dorthin
+- Kommentare als erledigt markieren und nur die offenen anzeigen
 - Besucher öffentlicher Freigabelinks können ohne Konto kommentieren
 - Webhooks: Jeder neue Kommentar kann einen HTTP POST mit JSON auslösen]]></description>
-	<version>0.1.0</version>
+	<version>0.2.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author>Jannik Schmied</author>
 	<namespace>BetterComments</namespace>
