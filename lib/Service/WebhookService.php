@@ -7,7 +7,6 @@ namespace OCA\BetterComments\Service;
 use OCA\BetterComments\BackgroundJob\RetryWebhook;
 use OCP\AppFramework\Services\IAppConfig;
 use OCP\BackgroundJob\IJobList;
-use OCP\Comments\IComment;
 use OCP\Files\File;
 use OCP\Http\Client\IClientService;
 use OCP\IURLGenerator;
@@ -21,7 +20,6 @@ class WebhookService {
 		private IClientService $clientService,
 		private IJobList $jobList,
 		private IURLGenerator $urlGenerator,
-		private ReviewService $reviewService,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -33,8 +31,10 @@ class WebhookService {
 		return preg_split('/\s+/', $this->appConfig->getAppValueString('webhook_urls'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 	}
 
-	public function commentAdded(IComment $comment, File $file): void {
-		$review = $this->reviewService->describe($comment, $file);
+	/**
+	 * @param array<string, mixed> $review the comment as described by ReviewService
+	 */
+	public function commentAdded(File $file, array $review): void {
 		$this->trigger([
 			'event' => 'comment.created',
 			'id' => $review['id'],
@@ -46,6 +46,26 @@ class WebhookService {
 			'position' => $review['timecode'],
 			'positionSeconds' => $review['position'],
 			'createdAt' => $review['createdAt'],
+		]);
+	}
+
+	/**
+	 * @param array<string, mixed> $review the comment as described by ReviewService
+	 * @param string $author who marked it as done or reopened it
+	 */
+	public function doneSet(File $file, array $review, bool $done, string $author, bool $guest): void {
+		$this->trigger([
+			'event' => $done ? 'comment.done' : 'comment.reopened',
+			// Of its own, because receivers ignore ids they already know
+			'id' => bin2hex(random_bytes(16)),
+			'author' => $author,
+			'guest' => $guest,
+			'commentId' => $review['id'],
+			'comment' => $review['text'],
+			...$this->describe($file),
+			'position' => $review['timecode'],
+			'positionSeconds' => $review['position'],
+			'createdAt' => (new \DateTimeImmutable())->format(\DateTimeInterface::ATOM),
 		]);
 	}
 

@@ -1,6 +1,6 @@
 {
 	"translations": {
-		"Every new comment and every decision on an image, video or audio file is sent to these addresses as an HTTP POST with JSON.": "Jeder neue Kommentar und jede Freigabe-Entscheidung zu einer Bild-, Video- oder Audiodatei wird als HTTP POST mit JSON an diese Adressen gesendet.",
+		"New comments, comments marked as done or reopened, and decisions on images, videos and audio files are sent to these addresses as an HTTP POST with JSON.": "Neue Kommentare, erledigte oder wieder geöffnete Kommentare und Freigabe-Entscheidungen zu Bildern, Videos und Audiodateien werden als HTTP POST mit JSON an diese Adressen gesendet.",
 		"Webhook URLs": "Webhook-URLs",
 		"Separate several addresses with spaces.": "Mehrere Adressen mit Leerzeichen trennen.",
 		"Webhook secret": "Webhook-Secret",

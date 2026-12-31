@@ -11,7 +11,7 @@ Requires Nextcloud 33 to 35.
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public links can comment and decide with just a name
 - File owners get a notification about new comments and decisions
-- Webhooks: every new comment and decision triggers an HTTP POST with JSON
+- Webhooks: new comments, done or reopened comments and decisions trigger an HTTP POST with JSON
 
 ![Review panel next to a video, comments show their position](screenshots/video.jpg)
 
@@ -102,6 +102,27 @@ Separate several URLs with spaces. Comments on media files from the regular side
 `position` and `positionSeconds` are `null` for images and for sidebar comments that do not
 start with a time such as `[01:23]`. `fileUrl` needs an account with access to the file.
 
+`comment.done` and `comment.reopened` are sent when somebody marks a comment as done or reopens it.
+A reply to a done comment reopens it, too. `author`, `guest` and `createdAt` are about that change,
+not about the comment. `commentId` is the `id` from `comment.created`:
+
+```json
+{
+  "event": "comment.done",
+  "id": "5f0c7f6f0b1e4d0f9a3c2b7d8e6a1c94",
+  "author": "John Doe",
+  "guest": false,
+  "commentId": "42",
+  "comment": "The logo is cut off",
+  "fileName": "clip.mp4",
+  "fileType": "video/mp4",
+  "fileUrl": "https://cloud.example.com/f/1234",
+  "position": "01:23",
+  "positionSeconds": 83,
+  "createdAt": "2026-12-30T09:00:00+00:00"
+}
+```
+
 Decisions are sent as `file.approved` or `file.changes_requested`, without `comment`, `replyTo`,
 `position` and `positionSeconds`. Check `event` before you use the other fields:
 
@@ -150,7 +171,8 @@ The signature proves that Nextcloud sent the request, not who the guest is.
 ### Repeated deliveries
 
 Failed deliveries are repeated by the background job after 1, 5, 25 and 125 minutes.
-Decisions that no longer apply by then are dropped. Receivers should use `id` to ignore duplicates.
+Whatever no longer applies by then is dropped: deleted comments, replaced decisions, or `comment.done`
+if the comment was reopened. Receivers should use `id` to ignore duplicates.
 
 Nextcloud blocks requests to local addresses. If your automation server (n8n, for example)
 runs in the same network, allow them. This applies to the whole Nextcloud server:

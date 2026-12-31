@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\BetterComments\BackgroundJob;
 
+use OCA\BetterComments\Service\ReviewService;
 use OCA\BetterComments\Service\StatusService;
 use OCA\BetterComments\Service\WebhookService;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -15,6 +16,7 @@ class RetryWebhook extends QueuedJob {
 	public function __construct(
 		ITimeFactory $time,
 		private ICommentsManager $commentsManager,
+		private ReviewService $reviewService,
 		private StatusService $statusService,
 		private WebhookService $webhookService,
 	) {
@@ -22,15 +24,7 @@ class RetryWebhook extends QueuedJob {
 	}
 
 	protected function run($argument): void {
-		$id = $argument['payload']['id'];
-		if ($argument['payload']['event'] === 'comment.created') {
-			try {
-				$this->commentsManager->get($id);
-			} catch (NotFoundException) {
-				return;
-			}
-		} elseif (!$this->statusService->isCurrent($id)) {
-			// A late approval must not reach automations after somebody asked for changes
+		if (!$this->isCurrent($argument['payload'])) {
 			return;
 		}
 		// No match if the URL was removed from the settings in the meantime
@@ -39,5 +33,19 @@ class RetryWebhook extends QueuedJob {
 				$this->webhookService->send($argument['payload'], $url, $argument['attempt']);
 			}
 		}
+	}
+
+	/** A late approval must not reach automations after somebody asked for changes */
+	private function isCurrent(array $payload): bool {
+		if (str_starts_with($payload['event'], 'file.')) {
+			return $this->statusService->isCurrent($payload['id']);
+		}
+		try {
+			$comment = $this->commentsManager->get($payload['commentId'] ?? $payload['id']);
+		} catch (NotFoundException) {
+			return false;
+		}
+		return $payload['event'] === 'comment.created'
+			|| $this->reviewService->isDone($comment) === ($payload['event'] === 'comment.done');
 	}
 }

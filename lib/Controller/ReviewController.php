@@ -95,6 +95,7 @@ class ReviewController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
 	#[FrontpageRoute(verb: 'PUT', url: '/comments/{id}', requirements: ['id' => '\d+'])]
 	public function update(string $id, bool $done): JSONResponse {
 		[$comment, $file] = $this->find($id);
@@ -104,7 +105,13 @@ class ReviewController extends Controller {
 		if (!$this->reviewService->canSetDone($comment, $file, $this->user)) {
 			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
-		$this->reviewService->setDone($comment, $done);
+		try {
+			// Replies are done with their comment
+			$this->reviewService->getParent($file, $id, false);
+		} catch (NotFoundException) {
+			return new JSONResponse([], Http::STATUS_NOT_FOUND);
+		}
+		$this->reviewService->setDone($comment, $file, $done, $this->user);
 		return new JSONResponse([]);
 	}
 
@@ -135,7 +142,7 @@ class ReviewController extends Controller {
 		if ($comment->getObjectType() === 'files' && $comment->getVerb() === 'comment') {
 			// Several shares can lead to the same file. The one with the most permissions counts
 			foreach ($this->rootFolder->getUserFolder($this->user->getUID())->getById((int)$comment->getObjectId()) as $file) {
-				if ($file instanceof File && ($found[1] === null || $file->isUpdateable())) {
+				if ($file instanceof File && $this->reviewService->isMedia($file) && ($found[1] === null || $file->isUpdateable())) {
 					$found = [$comment, $file];
 				}
 			}

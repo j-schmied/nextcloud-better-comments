@@ -51,7 +51,7 @@ class CommentAddedListener implements IEventListener {
 		}
 		try {
 			if (isset($file)) {
-				$this->webhookService->commentAdded($comment, $file);
+				$this->webhookService->commentAdded($file, $this->reviewService->describe($comment, $file));
 			}
 		} catch (\Throwable $e) {
 			$this->logger->error('Could not trigger webhooks', ['exception' => $e]);

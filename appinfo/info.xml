@@ -15,7 +15,7 @@
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public share links can comment and decide without an account
 - File owners get a notification about new comments and decisions
-- Webhooks: every new comment and decision can trigger an HTTP POST with JSON]]></description>
+- Webhooks: new and done comments and decisions can trigger an HTTP POST with JSON]]></description>
 	<description lang="de"><![CDATA[Ergänzt den Nextcloud Viewer um ein Review-Panel.
 
 - Bilder, Videos und Audiodateien kommentieren
@@ -25,8 +25,8 @@
 - Dateien freigeben oder Änderungen anfordern. Eine neue Dateiversion beginnt ohne Status
 - Besucher öffentlicher Freigabelinks können ohne Konto kommentieren und entscheiden
 - Dateibesitzer erhalten eine Benachrichtigung über neue Kommentare und Entscheidungen
-- Webhooks: Jeder neue Kommentar und jede Entscheidung kann einen HTTP POST mit JSON auslösen]]></description>
-	<version>0.6.0</version>
+- Webhooks: Neue und erledigte Kommentare und Entscheidungen können einen HTTP POST mit JSON auslösen]]></description>
+	<version>0.7.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author>Jannik Schmied</author>
 	<namespace>BetterComments</namespace>

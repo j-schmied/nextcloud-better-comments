@@ -265,6 +265,7 @@ check("owner is notified once about a reply", notifications(), [(f"Jane (guest) 
 check("a reply reopens the comment", [c["done"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]], [False, False])
 reply = next(c for c in admin.call("GET", query(clip))[1]["comments"] if c["replyTo"])
 check("replies are not done on their own", (reply["canSetDone"], reply["done"], reply["canDelete"]), (False, False, True))
+check("replies cannot be marked as done", admin.call("PUT", f"/comments/{reply['id']}", {"done": True})[0], 404)
 check("no replies to replies", answer(admin, clip, "x", reply["id"]), 404)
 check("no replies to comments on other files", answer(admin, PHOTO, "x", own), 404)
 check("no replies to unknown comments", (answer(admin, clip, "x", "999999999"), answer(admin, clip, "x", "x")), (404, 404))
@@ -340,16 +341,25 @@ orphan = guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"][-
 check("replies to a deleted comment stay, and stay done", (orphan["text"], orphan["replyTo"], orphan["position"], orphan["done"]), ("Second", None, 83, True))
 check("and can be reopened", (admin.call("PUT", f"/comments/{orphan['id']}", {"done": False})[0], [c["done"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]]), (200, [False]))
 check("file owner removes guest comment", admin.call("DELETE", f"/comments/{comment['id']}")[0], 200)
+nice = next(c["id"] for c in admin.call("GET", query(PHOTO))[1]["comments"] if c["text"] == "[1:05] nice")
+admin.call("PUT", f"/comments/{nice}", {"done": True})
 
 for item in (editable, readonly):
     api("DELETE", "/" + item["id"], None)
 
 # Webhooks
 REPLIES = ["Cuts too fast", "Which ones?", "this one", "Will fix", "Secret", f"Fixed, @{RUN}", "Really", "Thanks", "Second"]
-decisions = [hook for hook in received() if hook["event"] != "comment.created" and hook["fileName"] != "clip.mp4"]
+decisions = [hook for hook in received() if hook["event"].startswith("file.") and hook["fileName"] != "clip.mp4"]
 check("one webhook per decision", [(hook["event"], hook["author"], hook["guest"], hook["fileName"]) for hook in decisions],
       [("file.changes_requested", "Jane Doe", True, "song.mp3"), ("file.approved", "Jane Doe", True, "song.mp3"),
        ("file.approved", RUN, False, "photo.png"), ("file.changes_requested", "admin", False, "song.mp3")])
+changes = [hook for hook in received() if hook["event"] in ("comment.done", "comment.reopened")]
+check("one webhook per change of done", [(hook["event"][8:], hook["author"], hook["guest"], hook["comment"]) for hook in changes],
+      [("done", "admin", False, "Too loud"), ("done", "admin", False, "internal"), ("reopened", "admin", False, "internal"),
+       ("done", RUN, False, "Mine"), ("done", RUN, False, "Logo missing"), ("reopened", "Jane", True, "Logo missing"),
+       ("reopened", "admin", False, "Mine"), ("done", "admin", False, "Logo missing"), ("reopened", "admin", False, "Second"),
+       ("done", "admin", False, "[1:05] nice")])
+check("with the id and position of the comment", {(hook["commentId"], hook["position"], hook["fileName"]) for hook in changes if hook["comment"] == "Logo missing"}, {(own, "01:23", "clip.mp4")})
 hooks = [hook for hook in received() if hook["event"] == "comment.created"]
 check("one webhook per comment, native too", sorted(hook["comment"] for hook in hooks), sorted(["Logo missing", "Mine", "Please check, @admin", "Too loud", "[1:05] nice", "internal", *REPLIES, "Which one?"]))
 hooks = {hook["comment"]: hook for hook in hooks}
@@ -365,10 +375,11 @@ docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
 for job in queued:
     occ("background-job:execute", "--force-execute", job)
 retried = [hook for hook in received("retried")
-           if hook["event"] == "comment.created" or hook["fileName"] != "clip.mp4"]
-# "Logo missing", "Which one?" and "Too loud" were deleted above, the first two decisions were for an old version
-check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *(hooks[text] for text in REPLIES), *decisions[2:]), key=lambda h: h["id"]))
+           if hook["event"].startswith("comment.") or hook["fileName"] != "clip.mp4"]
+# "Logo missing", "Which one?" and "Too loud" were deleted above, the first two decisions were for an old version, all others except "[1:05] nice" are open again
+check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *(hooks[text] for text in REPLIES), *decisions[2:], *(hook for hook in changes if (hook["event"] == "comment.done") == (hook["comment"] == "[1:05] nice") and hook["comment"] != "Logo missing")), key=lambda h: h["id"]))
 signed = deliveries() + deliveries("retried")
+check("every webhook has an id of its own", len({hook["id"] for hook in received()}), len(received()))
 check("webhooks are signed", [given for given, _ in signed], [signature(body) for _, body in signed])
 config = occ("config:list", "better_comments")
 check("webhook URLs and secret are hidden", ("127.0.0.1" in config, "s3cret" in config), (False, False))

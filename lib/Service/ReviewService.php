@@ -17,6 +17,7 @@ use OCP\IDBConnection;
 use OCP\IL10N;
 use OCP\IUser;
 use OCP\IUserManager;
+use Psr\Log\LoggerInterface;
 
 /**
  * Review comments are native Nextcloud comments. The app's key in their
@@ -35,6 +36,8 @@ class ReviewService {
 		private IUserManager $userManager,
 		private IL10N $l10n,
 		private IDBConnection $db,
+		private WebhookService $webhookService,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -67,7 +70,7 @@ class ReviewService {
 				&& (!$publicOnly || $this->isPublic($comment)),
 		);
 		$ids = array_map(static fn (IComment $comment): string => $comment->getId(), $comments);
-		$done = $this->getDone($file);
+		$done = $this->getDone($file->getId());
 		$result = array_map(function (IComment $comment) use ($file, $viewer, $publicOnly, $ids, $done): array {
 			// Replies to a deleted comment stand on their own
 			$replyTo = in_array($this->replyTo($comment), $ids, true) ? $this->replyTo($comment) : null;
@@ -132,7 +135,7 @@ class ReviewService {
 		$this->commentsManager->save($comment);
 		if ($parent !== null) {
 			// Otherwise nobody would see the reply to a comment that was done in the meantime
-			$this->setDone($parent, false);
+			$this->setDone($parent, $file, false, $author, $guest);
 		}
 		if ($author !== null) {
 			// Like the native sidebar, so that authors do not see their own comment as unread
@@ -190,32 +193,54 @@ class ReviewService {
 	 *
 	 * shortcut: rows of deleted comments stay, two numbers each. Ids are never
 	 * reused, so clean them up only if the table ever gets large.
+	 *
+	 * @param ?string $guest name of the guest if there is no account
 	 */
-	public function setDone(IComment $comment, bool $done): void {
+	public function setDone(IComment $comment, File $file, bool $done, ?IUser $author, ?string $guest = null): void {
+		if (!$this->saveDone($comment, $done)) {
+			return;
+		}
+		// Already saved, so do not fail the request
+		try {
+			$this->webhookService->doneSet($file, $this->describe($comment, $file), $done, $guest ?? $author->getDisplayName(), $guest !== null);
+		} catch (\Throwable $e) {
+			$this->logger->error('Could not trigger webhooks', ['exception' => $e]);
+		}
+	}
+
+	/**
+	 * @return bool whether that changed anything
+	 */
+	private function saveDone(IComment $comment, bool $done): bool {
 		$ids = array_map(static fn (IComment $comment): int => (int)$comment->getId(), $this->getThread($comment->getObjectId(), $comment->getId()));
 		if ($done) {
+			$added = 0;
 			foreach ($ids as $id) {
-				$this->db->insertIgnoreConflict(self::DONE_TABLE, [
+				$added += $this->db->insertIgnoreConflict(self::DONE_TABLE, [
 					'comment_id' => $id,
 					'file_id' => (int)$comment->getObjectId(),
 				]);
 			}
-			return;
+			return $added > 0;
 		}
 		$query = $this->db->getQueryBuilder();
-		$query->delete(self::DONE_TABLE)
+		return $query->delete(self::DONE_TABLE)
 			->where($query->expr()->in('comment_id', $query->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
-			->executeStatement();
+			->executeStatement() > 0;
+	}
+
+	public function isDone(IComment $comment): bool {
+		return in_array((int)$comment->getId(), $this->getDone((int)$comment->getObjectId()), true);
 	}
 
 	/**
 	 * @return list<int> ids of the comments that are done
 	 */
-	private function getDone(File $file): array {
+	private function getDone(int $fileId): array {
 		$query = $this->db->getQueryBuilder();
 		$result = $query->select('comment_id')
 			->from(self::DONE_TABLE)
-			->where($query->expr()->eq('file_id', $query->createNamedParameter($file->getId(), IQueryBuilder::PARAM_INT)))
+			->where($query->expr()->eq('file_id', $query->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->executeQuery();
 		$ids = array_map('intval', $result->fetchAll(\PDO::FETCH_COLUMN));
 		$result->closeCursor();

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- Webhooks `comment.done` and `comment.reopened`. Receivers that do not check `event` must do so now
+
 ## 0.6.0
 
 ### Added
