@@ -80,8 +80,16 @@ class WebhookService {
 
 	public function send(array $payload, string $url, int $attempt): void {
 		try {
+			$body = json_encode($payload, JSON_THROW_ON_ERROR);
+			$headers = ['Content-Type' => 'application/json'];
+			$secret = $this->appConfig->getAppValueString('webhook_secret');
+			if ($secret !== '') {
+				// The same header and format as GitHub, so receivers can use existing code
+				$headers['X-Hub-Signature-256'] = 'sha256=' . hash_hmac('sha256', $body, $secret);
+			}
 			$this->clientService->newClient()->post($url, [
-				'json' => $payload,
+				'body' => $body,
+				'headers' => $headers,
 				// Otherwise a redirect turns the POST into a GET without content
 				'allow_redirects' => ['strict' => true],
 				'connect_timeout' => 2,

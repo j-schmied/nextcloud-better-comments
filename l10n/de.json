@@ -3,6 +3,8 @@
 		"Every new comment and every decision on an image, video or audio file is sent to these addresses as an HTTP POST with JSON.": "Jeder neue Kommentar und jede Freigabe-Entscheidung zu einer Bild-, Video- oder Audiodatei wird als HTTP POST mit JSON an diese Adressen gesendet.",
 		"Webhook URLs": "Webhook-URLs",
 		"Separate several addresses with spaces.": "Mehrere Adressen mit Leerzeichen trennen.",
+		"Webhook secret": "Webhook-Secret",
+		"Signs every request, so that receivers can check where it comes from. Leave it empty to send without a signature.": "Signiert jede Anfrage, damit Empfänger die Herkunft prüfen können. Leer lassen, um ohne Signatur zu senden.",
 		"Your name": "Dein Name",
 		"Write a comment …": "Kommentar schreiben …",
 		"Send": "Senden",

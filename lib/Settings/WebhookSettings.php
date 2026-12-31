@@ -41,16 +41,25 @@ class WebhookSettings implements IDeclarativeSettingsFormWithHandlers {
 					'placeholder' => 'https://example.com/webhook',
 					'default' => '',
 				],
+				[
+					'id' => 'webhook_secret',
+					'title' => $this->l->t('Webhook secret'),
+					'description' => $this->l->t('Signs every request, so that receivers can check where it comes from. Leave it empty to send without a signature.'),
+					// Not PASSWORD: browsers fill in the login, and the page saves by itself
+					'type' => DeclarativeSettingsTypes::TEXT,
+					'placeholder' => '',
+					'default' => '',
+				],
 			],
 		];
 	}
 
 	public function getValue(string $fieldId, IUser $user): string {
-		return $this->appConfig->getAppValueString('webhook_urls');
+		return $this->appConfig->getAppValueString($fieldId);
 	}
 
 	public function setValue(string $fieldId, mixed $value, IUser $user): void {
-		// Webhook URLs often contain a secret
-		$this->appConfig->setAppValueString('webhook_urls', (string)$value, sensitive: true);
+		// Webhook URLs often contain a secret, too
+		$this->appConfig->setAppValueString($fieldId, trim((string)$value), sensitive: true);
 	}
 }

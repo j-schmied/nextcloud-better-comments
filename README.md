@@ -121,6 +121,34 @@ Decisions are sent as `file.approved` or `file.changes_requested`, without `comm
 Guest names are not verified. Keep that in mind before an approval by a guest triggers something
 that cannot be undone.
 
+### Signature
+
+Set a secret in the same settings, or:
+
+```bash
+occ config:app:set better_comments webhook_secret --sensitive --value="$(openssl rand -hex 32)"
+```
+
+Every request then has the header `X-Hub-Signature-256: sha256=<hex>`, the HMAC-SHA256 of the request
+body with the secret as key. This is the format GitHub uses, so code for its webhooks works here, too.
+Compute it over the body as received, not over parsed and re-encoded JSON:
+
+```js
+const { createHmac, timingSafeEqual } = require('node:crypto')
+
+function isGenuine(rawBody, header, secret) {
+	const expected = Buffer.from('sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex'))
+	const actual = Buffer.from(header ?? '')
+	return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+```
+
+All addresses share the secret, so every receiver could sign requests to the others.
+A new secret applies at once, also to repeated deliveries.
+The signature proves that Nextcloud sent the request, not who the guest is.
+
+### Repeated deliveries
+
 Failed deliveries are repeated by the background job after 1, 5, 25 and 125 minutes.
 Decisions that no longer apply by then are dropped. Receivers should use `id` to ignore duplicates.
 

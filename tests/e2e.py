@@ -5,6 +5,8 @@ Changes the configuration of that instance and leaves its test files behind.
 PHP caches code for up to a minute, so restart the container after changes.
 """
 import base64
+import hashlib
+import hmac
 import http.cookiejar
 import json
 import os
@@ -98,8 +100,17 @@ def retries():
     return {job["id"] for job in json.loads(occ("background-job:list", "--class", JOB, "--limit=5000", "--output=json"))}
 
 
-def received():
-    return [json.loads(line) for line in docker("sh", "-c", "cat /tmp/hooks 2>/dev/null || true").splitlines()]
+def deliveries(name="hooks"):
+    """Signature and body of each request"""
+    return [line.split(" ", 1) for line in docker("sh", "-c", f"cat /tmp/{name} 2>/dev/null || true").splitlines()]
+
+
+def received(name="hooks"):
+    return [json.loads(body) for _, body in deliveries(name)]
+
+
+def signature(body):
+    return "sha256=" + hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
 
 
 print(docker("php", "custom_apps/better_comments/tests/message.php").strip())
@@ -119,9 +130,10 @@ add_account()
 # The wrong tokens and passwords below would block this address after a few runs
 occ("security:bruteforce:reset", docker("hostname", "-i").strip().rpartition(".")[0] + ".1")
 occ("config:system:set", "allow_local_remote_servers", "--value=true", "--type=boolean")
-docker("sh", "-c", "rm -f /tmp/hooks; echo '<?php file_put_contents(\"/tmp/hooks\", file_get_contents(\"php://input\") . \"\\n\", FILE_APPEND);' > /tmp/hook.php")
+docker("sh", "-c", "rm -f /tmp/hooks; echo '<?php file_put_contents(\"/tmp/hooks\", ($_SERVER[\"HTTP_X_HUB_SIGNATURE_256\"] ?? \"-\") . \" \" . file_get_contents(\"php://input\") . \"\\n\", FILE_APPEND);' > /tmp/hook.php")
 docker("sh", "-c", "php -S 127.0.0.1:9999 /tmp/hook.php || true", detach=True)
 URLS = "http://127.0.0.1:9999/a http://127.0.0.1:9998/dead"
+SECRET = "s3cret mit Ümlaut"
 SETTINGS = HOST + "/ocs/v2.php/settings/api/declarative/"
 OCS = {"Authorization": ADMIN, "OCS-APIRequest": "true"}
 
@@ -131,11 +143,16 @@ def settings_form():
     return next(form for form in forms if form["app"] == "better_comments")
 
 
-# The settings page strips the app id from the form id
-http_call("POST", SETTINGS + "value?format=json",
-          {"app": "better_comments", "formId": settings_form()["id"].replace("better_comments_", "", 1),
-           "fieldId": "webhook_urls", "value": URLS}, OCS)
-check("webhook URLs are saved", settings_form()["fields"][0]["value"], URLS)
+def save_setting(field, value):
+    # The settings page strips the app id from the form id
+    http_call("POST", SETTINGS + "value?format=json",
+              {"app": "better_comments", "formId": settings_form()["id"].replace("better_comments_", "", 1),
+               "fieldId": field, "value": value}, OCS)
+
+
+save_setting("webhook_urls", URLS)
+save_setting("webhook_secret", SECRET + " ")
+check("webhook settings are saved", [field["value"] for field in settings_form()["fields"]], [URLS, SECRET])
 
 queued = retries()
 http_call("DELETE", HOST + "/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)
@@ -347,11 +364,15 @@ docker("sh", "-c", "sed 's#/tmp/hooks#/tmp/retried#' /tmp/hook.php > /tmp/retry.
 docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
 for job in queued:
     occ("background-job:execute", "--force-execute", job)
-retried = [hook for hook in (json.loads(line) for line in docker("cat", "/tmp/retried").splitlines())
+retried = [hook for hook in received("retried")
            if hook["event"] == "comment.created" or hook["fileName"] != "clip.mp4"]
 # "Logo missing", "Which one?" and "Too loud" were deleted above, the first two decisions were for an old version
 check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *(hooks[text] for text in REPLIES), *decisions[2:]), key=lambda h: h["id"]))
-check("webhook URLs are hidden", "127.0.0.1" in occ("config:list", "better_comments"), False)
+signed = deliveries() + deliveries("retried")
+check("webhooks are signed", [given for given, _ in signed], [signature(body) for _, body in signed])
+config = occ("config:list", "better_comments")
+check("webhook URLs and secret are hidden", ("127.0.0.1" in config, "s3cret" in config), (False, False))
+save_setting("webhook_secret", "")
 
 # A new account with the same id is somebody else
 occ("user:delete", RUN)
@@ -365,6 +386,7 @@ pending = notifications()
 check("one notification per comment", (len(pending), pending[0][0]), (statuses.count(201), f"Spam (guest) commented on {RUN}/clip.mp4"))
 latest = guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]
 latest = max(latest, key=lambda c: int(c["id"]))
+check("no signature without a secret", deliveries()[-1][0], "-")
 admin.call("DELETE", f"/comments/{latest['id']}")
 # Nextcloud cleans up while it answers the first request
 check("deleting a comment removes only its notification", (notifications(), notifications()), (pending[1:], pending[1:]))

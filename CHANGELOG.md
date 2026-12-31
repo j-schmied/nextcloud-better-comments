@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- Sign webhooks with a secret, so that receivers can check where they come from
+
 ## 0.5.0
 
 ### Added
