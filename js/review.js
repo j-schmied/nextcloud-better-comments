@@ -78,6 +78,7 @@
 		path = relative(path)
 		const keepOpen = review?.root.isConnected && !review.panel.hidden
 		review?.root.remove()
+		review?.markers.remove()
 		const current = review = createReview(path, versionOf(fileInfo))
 		try {
 			await current.load()
@@ -85,6 +86,7 @@
 			if (review === current) {
 				dialog.append(current.root)
 				current.toggle(Boolean(keepOpen), false)
+				current.placeMarkers()
 			}
 		} catch (error) {
 			// Not a media file, or no access to its comments: no button
@@ -189,6 +191,8 @@
 		)
 		const root = el('div', { className: 'better-comments' }, panel, button)
 		button.setAttribute('aria-controls', panel.id)
+		// For the pointer only, the list offers the same to keyboards and screen readers
+		const markers = el('div', { className: 'better-comments__markers', ariaHidden: 'true' })
 
 		function toggle(visible, focus = true) {
 			panel.hidden = !visible
@@ -198,6 +202,84 @@
 			window.dispatchEvent(new Event('resize'))
 			if (focus) {
 				(visible ? (name.isConnected && !name.value ? name : text) : button).focus()
+			}
+		}
+
+		function jumpTo(seconds) {
+			const player = media()
+			if (player) {
+				player.pause()
+				player.currentTime = seconds
+				stopSlideshow()
+			}
+		}
+
+		/**
+		 * A running slideshow would switch the file and discard the draft.
+		 * Pausing a video restarts it in Nextcloud 35, so stop it after that
+		 */
+		function stopSlideshow() {
+			setTimeout(() => document.querySelector('#viewer .play-pause-icons__pause')?.closest('button').click(), 100)
+		}
+
+		/** Opening the panel moves the player, so the second click of a double click would hit something else */
+		function ignoreSecondClick() {
+			const options = { capture: true, signal: AbortSignal.timeout(1000) }
+			for (const type of ['mousedown', 'mouseup', 'click', 'dblclick']) {
+				document.addEventListener(type, (event) => {
+					// Not the click that stops the slideshow
+					if (event.isTrusted && event.detail > 1) {
+						event.preventDefault()
+						event.stopPropagation()
+					}
+				}, options)
+			}
+		}
+
+		/** One marker for all comments at the same position */
+		function renderMarkers(visible) {
+			const positions = new Set(visible.map((comment) => comment.position).filter((position) => position !== null))
+			markers.replaceChildren(...[...positions].map((position) => {
+				const here = visible.filter((comment) => comment.position === position)
+				const marker = el('span', {
+					className: here.every((comment) => comment.done) ? 'better-comments__done' : '',
+					title: here.map(({ author, guest, text }) => author + (guest ? ' (' + t(APP, 'Guest') + ')' : '') + ': ' + text).join('\n'),
+				})
+				marker.dataset.position = position
+				marker.addEventListener('click', () => {
+					jumpTo(position)
+					// The player has a fullscreen mode without the panel, the Viewer has one with it
+					if (document.fullscreenElement?.contains(root) ?? true) {
+						ignoreSecondClick()
+						toggle(true, false)
+						// With many replies, the browser would scroll to the middle of the thread
+						const item = list.children[visible.indexOf(here[0])]
+						item.focus({ preventScroll: true })
+						item.scrollIntoView()
+					}
+				})
+				return marker
+			}))
+			placeMarkers()
+		}
+
+		/** The player builds its controls late, and it knows the duration even later */
+		function placeMarkers() {
+			// Late answers for the previous file must not mark the current one
+			if (review.markers !== markers) {
+				return
+			}
+			const player = media()
+			const progress = player?.closest('.plyr')?.querySelector('.plyr__progress')
+			if (progress && markers.parentNode !== progress) {
+				progress.append(markers)
+			}
+			for (const marker of markers.children) {
+				const share = marker.dataset.position / player?.duration
+				// The file may have been longer when the comment was written.
+				// Recordings from browsers have an infinite duration
+				marker.hidden = !(share <= 1 && Number.isFinite(player.duration))
+				marker.style.left = share * 100 + '%'
 			}
 		}
 
@@ -297,13 +379,7 @@
 					textContent: comment.timecode,
 					title: t(APP, 'Jump to this position'),
 				})
-				jump.addEventListener('click', () => {
-					const player = media()
-					if (player) {
-						player.pause()
-						player.currentTime = comment.position
-					}
-				})
+				jump.addEventListener('click', () => jumpTo(comment.position))
 				item.append(jump)
 			}
 			item.append(el('p', { textContent: comment.text }))
@@ -379,6 +455,7 @@
 				// Not the button, or a held Enter key would go through all comments
 				(list.children[focused] ?? list.lastElementChild).focus()
 			}
+			renderMarkers(visible)
 			filter.hidden = open.length === threads.length
 			filterLabel.textContent = t(APP, 'Show done ({count})', { count: threads.length - open.length })
 			count.textContent = open.length || ''
@@ -418,9 +495,7 @@
 			if (timed) {
 				media()?.pause()
 			}
-			// A running slideshow would switch the file and discard the draft.
-			// Pausing a video restarts it in Nextcloud 35, so stop it after that
-			setTimeout(() => document.querySelector('#viewer .play-pause-icons__pause')?.closest('button').click(), 100)
+			stopSlideshow()
 		})
 
 		// The second click of a double click would skip the warning about a deleted comment
@@ -474,7 +549,7 @@
 			endedAt = seconds
 		}
 
-		return { path, root, panel, load, toggle, showTime, setEnded }
+		return { path, root, panel, markers, load, toggle, showTime, placeMarkers, setEnded }
 	}
 
 	// Media events do not bubble, but they can be captured
@@ -489,5 +564,8 @@
 	}
 	for (const type of ['timeupdate', 'seeking']) {
 		document.addEventListener(type, () => review?.showTime(), true)
+	}
+	for (const type of ['ready', 'loadedmetadata', 'durationchange', 'canplay', 'play']) {
+		document.addEventListener(type, () => review?.placeMarkers(), true)
 	}
 })()

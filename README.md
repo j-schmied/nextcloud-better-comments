@@ -5,6 +5,7 @@ Requires Nextcloud 33 to 35.
 
 - A button in the bottom right corner of the Viewer opens the review panel
 - Comments on video and audio carry the exact position (`01:23`). Click it to jump there
+- Markers on the timeline show where the comments are. Click one to jump there and see its comment
 - Reply to comments
 - Mark comments as done, the panel then shows only the open ones
 - Approve a file or request changes. A new version of the file starts without a status

@@ -10,6 +10,7 @@
 
 - Comment on images, videos and audio files
 - Video and audio comments carry the exact position (minute:second), click it to jump there
+- Markers on the timeline show where the comments are
 - Mark comments as done and see only the open ones
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public share links can comment and decide without an account
@@ -19,12 +20,13 @@
 
 - Bilder, Videos und Audiodateien kommentieren
 - Video- und Audio-Kommentare enthalten die genaue Stelle (Minute:Sekunde), ein Klick springt dorthin
+- Marker auf der Zeitleiste zeigen, wo die Kommentare sind
 - Kommentare als erledigt markieren und nur die offenen anzeigen
 - Dateien freigeben oder Änderungen anfordern. Eine neue Dateiversion beginnt ohne Status
 - Besucher öffentlicher Freigabelinks können ohne Konto kommentieren und entscheiden
 - Dateibesitzer erhalten eine Benachrichtigung über neue Kommentare und Entscheidungen
 - Webhooks: Jeder neue Kommentar und jede Entscheidung kann einen HTTP POST mit JSON auslösen]]></description>
-	<version>0.4.0</version>
+	<version>0.5.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author>Jannik Schmied</author>
 	<namespace>BetterComments</namespace>

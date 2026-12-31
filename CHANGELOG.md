@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- Markers on the timeline of videos and audio files show where the comments are
+
 ## 0.4.0
 
 ### Added
