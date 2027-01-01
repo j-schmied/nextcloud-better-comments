@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+- Export comments as a table (CSV) or as markers for DaVinci Resolve (EDL)
+
 ## 0.7.0
 
 ### Added

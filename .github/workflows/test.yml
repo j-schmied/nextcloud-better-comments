@@ -31,7 +31,9 @@ jobs:
           docker compose restart
           docker compose up -d --wait
       - name: Run the tests
-        run: python3 tests/e2e.py
+        run: |
+          node tests/export.js
+          python3 tests/e2e.py
       - name: Show the Nextcloud log
         if: failure()
         run: docker compose exec -T nextcloud tail -n 50 data/nextcloud.log

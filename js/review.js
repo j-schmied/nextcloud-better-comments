@@ -149,6 +149,12 @@
 		const filterBox = el('input', { type: 'checkbox', checked: showDone })
 		const filterLabel = el('span')
 		const filter = el('label', { className: 'better-comments__filter', hidden: true }, filterBox, filterLabel)
+		const exportCsv = el('button', { type: 'button', className: 'better-comments__link', textContent: 'CSV', title: t(APP, 'Table for Excel, Numbers and others') })
+		const exportEdl = el('button', { type: 'button', className: 'better-comments__link', textContent: 'EDL', title: t(APP, 'Markers for DaVinci Resolve'), hidden: true })
+		const tools = el('div', { className: 'better-comments__tools' },
+			filter,
+			el('div', { className: 'better-comments__export', role: 'group', ariaLabel: t(APP, 'Export') }, t(APP, 'Export') + ':', exportCsv, exportEdl),
+		)
 		const error = el('p', { className: 'better-comments__error', role: 'alert', hidden: true })
 		const name = el('input', {
 			type: 'text',
@@ -182,10 +188,11 @@
 			hint,
 		)
 		const close = el('button', { type: 'button', className: 'better-comments__close', textContent: '×', ariaLabel: t(APP, 'Close comments') })
-		const panel = el('section', { id: 'better-comments-panel', className: 'better-comments__panel', hidden: true, ariaLabel: t(APP, 'Comments') },
+		// Focusable, so that the next key after a click on it does not go to the Viewer. Safari never focuses buttons
+		const panel = el('section', { id: 'better-comments-panel', className: 'better-comments__panel', tabIndex: -1, hidden: true, ariaLabel: t(APP, 'Comments') },
 			el('header', {}, el('h2', { textContent: t(APP, 'Comments') }), close),
 			status,
-			filter,
+			tools,
 			list,
 			form,
 		)
@@ -430,10 +437,40 @@
 			return item
 		}
 
+		/** Whatever the list shows, after a look for new comments */
+		async function download(event, build, extension) {
+			if (event.detail > 1) {
+				return
+			}
+			showError('')
+			try {
+				await load()
+				const threads = visibleThreads()
+					.map((comment) => ({ comment, replies: comments.filter((other) => other.replyTo === comment.id) }))
+				// Links to a single file have no path
+				const title = path?.split('/').pop() || t(APP, 'Comments')
+				const content = threads.length ? build(threads, title) : ''
+				if (!content) {
+					// Unless load() has just warned about the draft of a reply
+					if (error.hidden) {
+						showError(t(APP, 'There is nothing to export.'))
+					}
+					return
+				}
+				const url = URL.createObjectURL(new Blob([content]))
+				el('a', { href: url, download: title + extension }).click()
+				setTimeout(() => URL.revokeObjectURL(url), 60000)
+			} catch {
+				showError(t(APP, 'The comments could not be exported.'))
+			}
+		}
+
+		const visibleThreads = () => comments.filter((comment) => !comment.replyTo && (showDone || !comment.done))
+
 		function render() {
 			const threads = comments.filter((comment) => !comment.replyTo)
 			const open = threads.filter((comment) => !comment.done)
-			const visible = showDone ? threads : open
+			const visible = visibleThreads()
 			if (!threads.some((comment) => comment.id === replyTo?.id)) {
 				// A draft may have been meant for accounts only
 				if (replyTo && text.value.trim()) {
@@ -465,6 +502,7 @@
 		async function load() {
 			const data = await request('GET', commentsUrl + '?path=' + encodeURIComponent(path))
 			timed = data.timed
+			exportEdl.hidden = !timed
 			if (data.me !== null) {
 				name.replaceWith(el('p', { className: 'better-comments__hint' }, t(APP, 'Commenting as') + ' ', el('strong', { textContent: data.me })))
 			}
@@ -486,6 +524,10 @@
 		})
 		approve.addEventListener('click', (event) => decide(event, 'approved'))
 		requestChanges.addEventListener('click', (event) => decide(event, 'changes_requested'))
+		exportCsv.addEventListener('click', (event) => download(event, (threads) => window.OCA.BetterComments.csv(threads, navigator.language), '.csv'))
+		exportEdl.addEventListener('click', (event) => download(event, window.OCA.BetterComments.edl, '.edl'))
+		// Holding Enter would download again and again
+		tools.addEventListener('keydown', (event) => event.key === 'Enter' && event.repeat && event.preventDefault())
 		filterBox.addEventListener('change', () => {
 			showDone = filterBox.checked
 			render()

@@ -17,6 +17,7 @@ use OCP\Util;
 class LoadViewerListener implements IEventListener {
 	public function handle(Event $event): void {
 		Util::addStyle(Application::APP_ID, 'review');
+		Util::addScript(Application::APP_ID, 'export', 'viewer');
 		Util::addScript(Application::APP_ID, 'review', 'viewer');
 	}
 }

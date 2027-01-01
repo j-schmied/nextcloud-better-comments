@@ -12,6 +12,7 @@
 - Video and audio comments carry the exact position (minute:second), click it to jump there
 - Markers on the timeline show where the comments are
 - Mark comments as done and see only the open ones
+- Export the comments as a table (CSV) or as markers for DaVinci Resolve (EDL)
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public share links can comment and decide without an account
 - File owners get a notification about new comments and decisions
@@ -22,11 +23,12 @@
 - Video- und Audio-Kommentare enthalten die genaue Stelle (Minute:Sekunde), ein Klick springt dorthin
 - Marker auf der Zeitleiste zeigen, wo die Kommentare sind
 - Kommentare als erledigt markieren und nur die offenen anzeigen
+- Kommentare als Tabelle (CSV) oder als Marker für DaVinci Resolve (EDL) exportieren
 - Dateien freigeben oder Änderungen anfordern. Eine neue Dateiversion beginnt ohne Status
 - Besucher öffentlicher Freigabelinks können ohne Konto kommentieren und entscheiden
 - Dateibesitzer erhalten eine Benachrichtigung über neue Kommentare und Entscheidungen
 - Webhooks: Neue und erledigte Kommentare und Entscheidungen können einen HTTP POST mit JSON auslösen]]></description>
-	<version>0.7.0</version>
+	<version>0.8.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author>Jannik Schmied</author>
 	<namespace>BetterComments</namespace>

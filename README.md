@@ -8,6 +8,7 @@ Requires Nextcloud 33 to 35.
 - Markers on the timeline show where the comments are. Click one to jump there and see its comment
 - Reply to comments
 - Mark comments as done, the panel then shows only the open ones
+- Export the comments as a table (CSV) or as markers for DaVinci Resolve (EDL)
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public links can comment and decide with just a name
 - File owners get a notification about new comments and decisions
@@ -51,6 +52,25 @@ If the comment is deleted, its replies stay as comments of their own.
 The sidebar shows replies like any other comment, and it does not show which comments are done.
 Password protected links require the password first, and file drops never show comments.
 Guests are limited to 10 comments and 30 decisions per minute and IP address. Guest names are not verified.
+
+## Export
+
+The panel exports the comments it shows. Check *Show done* to include the done ones. Accounts also export
+comments that visitors of public links cannot see, so look through a file before you pass it on.
+
+**CSV** is a table with one row per comment or reply. The language of your browser decides whether semicolons
+or commas separate the cells. Excel goes by the region of the operating system: if everything ends up in one
+column, use *Data → From Text/CSV*. Where text could start a formula (`=`, `+`, `-` or `@` at the beginning, or
+after a comma, semicolon or line break), it gets an apostrophe, so that spreadsheets do not run it.
+
+**EDL** contains markers for DaVinci Resolve, for videos and audio files. In the media pool, right-click the
+timeline and choose *Timelines → Import → Timeline Markers from EDL*. Open comments are blue, done ones green.
+
+- The file has to start at the beginning of the timeline, and the timeline at `01:00:00:00`, Resolve's default
+- Comments at the same position share a marker, sidebar comments without a time are left out,
+  together with their replies
+- Markers are accurate to the second. In timelines with 23.976, 29.97 or 59.94 fps without drop frame timecode
+  they end up later, by 3.6 seconds per hour
 
 ## Status
 
@@ -187,6 +207,7 @@ occ config:system:set allow_local_remote_servers --value=true --type=boolean
 docker compose up -d --wait                       # http://localhost:8088, admin / admin
 docker compose exec -u www-data nextcloud php occ app:enable better_comments
 python3 tests/e2e.py
+node tests/export.js
 ```
 
 To run another version next to it, start a second project with the same three commands after:
