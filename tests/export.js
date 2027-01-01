@@ -5,7 +5,7 @@ process.env.TZ = 'Europe/Berlin'
 globalThis.window = { OCA: {} }
 globalThis.t = (app, text) => text
 require('../js/export.js')
-const { csv, edl } = window.OCA.BetterComments
+const { csv, edl, fcpxml } = window.OCA.BetterComments
 
 const comment = (id, position, author, text, more = {}) => ({ id, position, author, text, guest: false, done: false, replyTo: null, createdAt: '2026-12-31T23:30:00+00:00', ...more })
 const threads = [
@@ -52,5 +52,35 @@ assert.deepStrictEqual(edl(threads, 'my|clip.mp4').split('\n'), [
 const at = (position) => ({ comment: comment('6', position, 'Bob', 'Late'), replies: [] })
 assert.ok(edl([at(82799)], '').includes('23:59:59:00'))
 assert.strictEqual(edl([at(82800), at(null)], ''), '')
+assert.strictEqual(fcpxml([at(82800), at(null)], ''), '')
+
+assert.strictEqual(fcpxml([at(0)], 'a.mp4'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.8">
+	<resources>
+		<format id="r1" name="FFVideoFormat1080p25" frameDuration="100/2500s" width="1920" height="1080"/>
+		<media id="r2" name="a.mp4">
+			<sequence format="r1" duration="1s" tcStart="0s" tcFormat="NDF">
+				<spine>
+					<gap name="Gap" offset="0s" start="0s" duration="1s"/>
+				</spine>
+			</sequence>
+		</media>
+	</resources>
+	<event name="a.mp4">
+		<ref-clip ref="r2" name="a.mp4" duration="1s">
+			<marker start="0s" duration="100/2500s" value="Bob: Late" completed="0"/>
+		</ref-clip>
+	</event>
+</fcpxml>
+`)
+
+const xml = fcpxml([...threads, { comment: comment('7', 5, 'Eve', '</marker>\u0000 & "x"\uFFFF 🎬'), replies: [] }], 'a&b.mp4')
+assert.deepStrictEqual(xml.match(/<marker .*/g), [
+	'<marker start="83s" duration="100/2500s" value="=Jane (Guest): Logo | cut;off / Jan: -1 / Bob: Same place" completed="0"/>',
+	'<marker start="3661s" duration="100/2500s" value="Bob: @SUM(1)" completed="1"/>',
+	'<marker start="5s" duration="100/2500s" value="Eve: &#60;/marker&#62; &#38; &#34;x&#34; 🎬" completed="0"/>',
+])
+assert.ok(xml.includes('<ref-clip ref="r2" name="a&#38;b.mp4" duration="3662s">'))
 
 console.log('export ok')

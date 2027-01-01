@@ -49,6 +49,7 @@ OC.L10N.register(
 	"Export": "Export",
 	"Table for Excel, Numbers and others": "Tabelle für Excel, Numbers und andere",
 	"Markers for DaVinci Resolve": "Marker für DaVinci Resolve",
+	"Markers for Final Cut Pro": "Marker für Final Cut Pro",
 	"There is nothing to export.": "Es gibt nichts zu exportieren.",
 	"The comments could not be exported.": "Die Kommentare konnten nicht exportiert werden.",
 	"Position": "Position",

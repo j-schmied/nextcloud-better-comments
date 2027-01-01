@@ -1,5 +1,5 @@
 /**
- * Turns comments into files for spreadsheets and for DaVinci Resolve.
+ * Turns comments into files for spreadsheets, DaVinci Resolve and Final Cut Pro.
  * Threads are comments without replyTo, each with its replies.
  */
 (function() {
@@ -33,6 +33,27 @@
 		return '\uFEFF' + [header, ...rows].map((row) => row.map(cell).join(separator) + '\r\n').join('')
 	}
 
+	/** Without line breaks and the characters that XML does not allow */
+	const line = (text) => text.replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]/gu, '').trim()
+
+	/**
+	 * One marker for all comments at the same position, because editors have room for one per frame.
+	 * Timelines in Resolve start at one hour and timecode ends after 24, so 23 hours are left
+	 */
+	function markersOf(threads) {
+		const positions = new Set(threads.map(({ comment }) => comment.position).filter((position) => position !== null && position < 23 * 3600))
+		return [...positions].map((position) => {
+			const here = threads.filter(({ comment }) => comment.position === position)
+			return {
+				position,
+				entries: here.flatMap(({ comment, replies }) => [comment, ...replies]),
+				done: here.every(({ comment }) => comment.done),
+			}
+		})
+	}
+
+	const withAuthor = (entry) => authorOf(entry) + ': ' + entry.text
+
 	/**
 	 * Empty without positions. Resolve reads the line below each event as "note |C:color |M:name |D:frames".
 	 *
@@ -40,25 +61,50 @@
 	 * At 23.976, 29.97 and 59.94 fps timecode is slower than the clock, by 3.6 seconds per hour.
 	 */
 	function edl(threads, title) {
-		// Timelines in Resolve start at one hour, and timecode ends after 24
-		const start = 3600
-		const end = 24 * 3600
-		const line = (text) => text.replaceAll('|', '/').replace(/\s+/g, ' ').trim()
-		// Resolve has room for one marker per frame
-		const positions = new Set(threads.map(({ comment }) => comment.position).filter((position) => position !== null && start + position < end))
-		const events = [...positions].map((position, index) => {
-			const here = threads.filter(({ comment }) => comment.position === position)
-			const time = timecode(start + position)
+		const plain = (text) => line(text.replaceAll('|', '/'))
+		const events = markersOf(threads).map(({ position, entries: [first, ...others], done }, index) => {
+			const time = timecode(3600 + position)
 			const range = time + ':00 ' + time + ':01'
-			const entries = here.flatMap(({ comment, replies }) => [comment, ...replies])
-			// The name of the marker already says who wrote the first one
-			const note = entries.map((entry, i) => (i ? authorOf(entry) + ': ' : '') + entry.text).join(' / ')
-			const color = here.every(({ comment }) => comment.done) ? 'Green' : 'Blue'
 			return String(index + 1).padStart(3, '0') + '  001      V     C        ' + range + ' ' + range + '  \n'
-				+ ' ' + line(note) + ' |C:ResolveColor' + color + ' |M:' + line(authorOf(entries[0])) + ' |D:1\n'
+				+ ' ' + plain([first.text, ...others.map(withAuthor)].join(' / '))
+				+ ' |C:ResolveColor' + (done ? 'Green' : 'Blue') + ' |M:' + plain(authorOf(first)) + ' |D:1\n'
 		})
-		return events.length === 0 ? '' : ['TITLE: ' + line(title) + '\nFCM: NON-DROP FRAME\n', ...events].join('\n')
+		return events.length === 0 ? '' : ['TITLE: ' + plain(title) + '\nFCM: NON-DROP FRAME\n', ...events].join('\n')
 	}
 
-	window.OCA.BetterComments = { csv, edl }
+	/**
+	 * Empty without positions. Markers in Final Cut belong to a clip, so this is an empty,
+	 * transparent one to put above the video. Its times are real seconds at any frame rate.
+	 */
+	function fcpxml(threads, title) {
+		const markers = markersOf(threads)
+		if (!markers.length) {
+			return ''
+		}
+		const attribute = (text) => line(text).replace(/[&<>"]/g, (character) => '&#' + character.charCodeAt(0) + ';')
+		const name = attribute(title)
+		const duration = Math.max(...markers.map(({ position }) => position)) + 1 + 's'
+		return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.8">
+	<resources>
+		<format id="r1" name="FFVideoFormat1080p25" frameDuration="100/2500s" width="1920" height="1080"/>
+		<media id="r2" name="${name}">
+			<sequence format="r1" duration="${duration}" tcStart="0s" tcFormat="NDF">
+				<spine>
+					<gap name="Gap" offset="0s" start="0s" duration="${duration}"/>
+				</spine>
+			</sequence>
+		</media>
+	</resources>
+	<event name="${name}">
+		<ref-clip ref="r2" name="${name}" duration="${duration}">
+${markers.map(({ position, entries, done }) => `			<marker start="${position}s" duration="100/2500s" value="${attribute(entries.map(withAuthor).join(' / '))}" completed="${done ? 1 : 0}"/>`).join('\n')}
+		</ref-clip>
+	</event>
+</fcpxml>
+`
+	}
+
+	window.OCA.BetterComments = { csv, edl, fcpxml }
 })()

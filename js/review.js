@@ -151,9 +151,10 @@
 		const filter = el('label', { className: 'better-comments__filter', hidden: true }, filterBox, filterLabel)
 		const exportCsv = el('button', { type: 'button', className: 'better-comments__link', textContent: 'CSV', title: t(APP, 'Table for Excel, Numbers and others') })
 		const exportEdl = el('button', { type: 'button', className: 'better-comments__link', textContent: 'EDL', title: t(APP, 'Markers for DaVinci Resolve'), hidden: true })
+		const exportFcpxml = el('button', { type: 'button', className: 'better-comments__link', textContent: 'FCPXML', title: t(APP, 'Markers for Final Cut Pro'), hidden: true })
 		const tools = el('div', { className: 'better-comments__tools' },
 			filter,
-			el('div', { className: 'better-comments__export', role: 'group', ariaLabel: t(APP, 'Export') }, t(APP, 'Export') + ':', exportCsv, exportEdl),
+			el('div', { className: 'better-comments__export', role: 'group', ariaLabel: t(APP, 'Export') }, t(APP, 'Export') + ':', exportCsv, exportEdl, exportFcpxml),
 		)
 		const error = el('p', { className: 'better-comments__error', role: 'alert', hidden: true })
 		const name = el('input', {
@@ -502,7 +503,7 @@
 		async function load() {
 			const data = await request('GET', commentsUrl + '?path=' + encodeURIComponent(path))
 			timed = data.timed
-			exportEdl.hidden = !timed
+			exportEdl.hidden = exportFcpxml.hidden = !timed
 			if (data.me !== null) {
 				name.replaceWith(el('p', { className: 'better-comments__hint' }, t(APP, 'Commenting as') + ' ', el('strong', { textContent: data.me })))
 			}
@@ -526,6 +527,7 @@
 		requestChanges.addEventListener('click', (event) => decide(event, 'changes_requested'))
 		exportCsv.addEventListener('click', (event) => download(event, (threads) => window.OCA.BetterComments.csv(threads, navigator.language), '.csv'))
 		exportEdl.addEventListener('click', (event) => download(event, window.OCA.BetterComments.edl, '.edl'))
+		exportFcpxml.addEventListener('click', (event) => download(event, window.OCA.BetterComments.fcpxml, '.fcpxml'))
 		// Holding Enter would download again and again
 		tools.addEventListener('keydown', (event) => event.key === 'Enter' && event.repeat && event.preventDefault())
 		filterBox.addEventListener('change', () => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+### Added
+
+- Export comments as markers for Final Cut Pro (FCPXML)
+
 ## 0.8.0
 
 ### Added

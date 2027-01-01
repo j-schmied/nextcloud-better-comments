@@ -8,7 +8,7 @@ Requires Nextcloud 33 to 35.
 - Markers on the timeline show where the comments are. Click one to jump there and see its comment
 - Reply to comments
 - Mark comments as done, the panel then shows only the open ones
-- Export the comments as a table (CSV) or as markers for DaVinci Resolve (EDL)
+- Export the comments as a table (CSV) or as markers for DaVinci Resolve (EDL) and Final Cut Pro (FCPXML)
 - Approve a file or request changes. A new version of the file starts without a status
 - Visitors of public links can comment and decide with just a name
 - File owners get a notification about new comments and decisions
@@ -71,6 +71,16 @@ timeline and choose *Timelines → Import → Timeline Markers from EDL*. Open c
   together with their replies
 - Markers are accurate to the second. In timelines with 23.976, 29.97 or 59.94 fps without drop frame timecode
   they end up later, by 3.6 seconds per hour
+
+**FCPXML** contains the same markers for Final Cut Pro. Open comments are to-do items, done ones completed
+to-do items. Choose *File → Import → XML*. This creates an event with an empty, transparent clip that carries
+the markers. Put the playhead where the file starts in your timeline, select the clip and press *Q* to connect
+it above the video. The comments are then in the timeline index under *Tags*. Delete the clip when you
+are done.
+
+The markers are accurate to the second as long as the file plays at its own speed. Final Cut Pro changes the speed
+of some files whose frame rate does not match the timeline, such as 24 fps in a 25 fps timeline. The markers are
+then off by about 4 percent.
 
 ## Status
 
