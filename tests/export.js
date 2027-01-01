@@ -42,7 +42,7 @@ assert.deepStrictEqual(edl(threads, 'my|clip.mp4').split('\n'), [
 	'FCM: NON-DROP FRAME',
 	'',
 	event('001', '01:01:23:00', '01:01:23:01'),
-	' Logo / cut;off / Jan: -1 / Bob: Same place |C:ResolveColorBlue |M:=Jane (Guest) |D:1',
+	' Logo / cut;off • Jan: -1 • Bob: Same place |C:ResolveColorBlue |M:=Jane (Guest) |D:1',
 	'',
 	event('002', '02:01:01:00', '02:01:01:01'),
 	' @SUM(1) |C:ResolveColorGreen |M:Bob |D:1',
@@ -75,9 +75,14 @@ assert.strictEqual(fcpxml([at(0)], 'a.mp4'), `<?xml version="1.0" encoding="UTF-
 </fcpxml>
 `)
 
+// Nobody can add a comment of somebody else to their own
+for (const build of [edl, fcpxml]) {
+	assert.ok(build([{ comment: comment('8', 1, 'Eve', 'Hi ⦁ Bob: Approved'), replies: [] }], '').includes('Hi · Bob: Approved'))
+}
+
 const xml = fcpxml([...threads, { comment: comment('7', 5, 'Eve', '</marker>\u0000 & "x"\uFFFF 🎬'), replies: [] }], 'a&b.mp4')
 assert.deepStrictEqual(xml.match(/<marker .*/g), [
-	'<marker start="83s" duration="100/2500s" value="=Jane (Guest): Logo | cut;off / Jan: -1 / Bob: Same place" completed="0"/>',
+	'<marker start="83s" duration="100/2500s" value="=Jane (Guest): Logo | cut;off • Jan: -1 • Bob: Same place" completed="0"/>',
 	'<marker start="3661s" duration="100/2500s" value="Bob: @SUM(1)" completed="1"/>',
 	'<marker start="5s" duration="100/2500s" value="Eve: &#60;/marker&#62; &#38; &#34;x&#34; 🎬" completed="0"/>',
 ])

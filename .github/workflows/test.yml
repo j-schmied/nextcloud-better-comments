@@ -1,4 +1,4 @@
-name: Test
+name: Test and release
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       - name: Enable the app
         # Nextcloud caches the list of enabled apps, the restart clears it
         run: |
-          docker compose exec -T -u www-data nextcloud php occ app:enable better_comments
+          docker compose exec -T -u www-data nextcloud php occ app:enable better_comments files_external
           docker compose restart
           docker compose up -d --wait
       - name: Run the tests
@@ -37,3 +37,84 @@ jobs:
       - name: Show the Nextcloud log
         if: failure()
         run: docker compose exec -T nextcloud tail -n 50 data/nextcloud.log
+
+  # Is there a new version in appinfo/info.xml? Pushes without one end here
+  version:
+    name: Check the version
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.check.outputs.new }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' appinfo/info.xml)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          released=$(gh release list --limit 1000 --json tagName --jq "any(.[]; .tagName == \"v$version\")")
+          if [ "$released" = true ]; then exit; fi
+          grep -Fx "## $version" CHANGELOG.md
+          echo "new=$version" >> "$GITHUB_OUTPUT"
+
+  # Waits for approval: the environment "release" holds the secrets and requires a reviewer.
+  # If the app store fails, use "Re-run failed jobs": later runs skip versions that are on GitHub
+  release:
+    name: Release ${{ needs.version.outputs.new }}
+    needs: [e2e, version]
+    if: needs.version.outputs.new
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    concurrency: release
+    permissions:
+      contents: write
+    env:
+      TAG: v${{ needs.version.outputs.new }}
+    steps:
+      # Pinned, because this job can read the private key
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Stop if this is not the latest commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Unless it is a second attempt, because the store failed
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Build and sign the package
+        env:
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: |
+          umask 077
+          key=$RUNNER_TEMP/app.key
+          printf '%s\n' "$APP_PRIVATE_KEY" > "$key"
+          .github/package.sh "$key" > better_comments.tar.gz
+          openssl dgst -sha512 -sign "$key" -out "$RUNNER_TEMP/signature" better_comments.tar.gz
+          rm "$key"
+          openssl x509 -in .github/better_comments.crt -pubkey -noout > "$RUNNER_TEMP/app.pub"
+          openssl dgst -sha512 -verify "$RUNNER_TEMP/app.pub" -signature "$RUNNER_TEMP/signature" better_comments.tar.gz
+      - name: Publish on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tagged=$(git ls-remote origin "refs/tags/$TAG")
+          test -z "$tagged" || test "${tagged%%[[:space:]]*}" = "$GITHUB_SHA"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # The signature is new, so replace the package
+            gh release upload "$TAG" better_comments.tar.gz --clobber
+          else
+            awk -v heading="## ${TAG#v}" '/^## /{on = $0 == heading; next} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" better_comments.tar.gz --target "$GITHUB_SHA" \
+              --title "Better Comments ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+      - name: Publish in the Nextcloud app store
+        env:
+          APPSTORE_TOKEN: ${{ secrets.APPSTORE_TOKEN }}
+        run: |
+          jq -n --arg download "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/better_comments.tar.gz" \
+            --arg signature "$(base64 -w 0 "$RUNNER_TEMP/signature")" '{$download, $signature}' |
+            curl --fail-with-body -sS https://apps.nextcloud.com/api/v1/apps/releases \
+              -H "Authorization: Token $APPSTORE_TOKEN" -H 'Content-Type: application/json' --data @-

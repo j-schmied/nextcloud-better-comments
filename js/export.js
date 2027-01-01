@@ -53,6 +53,8 @@
 	}
 
 	const withAuthor = (entry) => authorOf(entry) + ': ' + entry.text
+	/** The dot only separates, or a guest could write a text that looks like comments of others */
+	const join = (texts) => texts.map((text) => text.replace(/[•∙●⦁⸱‧・᛫]/g, '·')).join(' • ')
 
 	/**
 	 * Empty without positions. Resolve reads the line below each event as "note |C:color |M:name |D:frames".
@@ -66,7 +68,7 @@
 			const time = timecode(3600 + position)
 			const range = time + ':00 ' + time + ':01'
 			return String(index + 1).padStart(3, '0') + '  001      V     C        ' + range + ' ' + range + '  \n'
-				+ ' ' + plain([first.text, ...others.map(withAuthor)].join(' / '))
+				+ ' ' + plain(join([first.text, ...others.map(withAuthor)]))
 				+ ' |C:ResolveColor' + (done ? 'Green' : 'Blue') + ' |M:' + plain(authorOf(first)) + ' |D:1\n'
 		})
 		return events.length === 0 ? '' : ['TITLE: ' + plain(title) + '\nFCM: NON-DROP FRAME\n', ...events].join('\n')
@@ -99,7 +101,7 @@
 	</resources>
 	<event name="${name}">
 		<ref-clip ref="r2" name="${name}" duration="${duration}">
-${markers.map(({ position, entries, done }) => `			<marker start="${position}s" duration="100/2500s" value="${attribute(entries.map(withAuthor).join(' / '))}" completed="${done ? 1 : 0}"/>`).join('\n')}
+${markers.map(({ position, entries, done }) => `			<marker start="${position}s" duration="100/2500s" value="${attribute(join(entries.map(withAuthor)))}" completed="${done ? 1 : 0}"/>`).join('\n')}
 		</ref-clip>
 	</event>
 </fcpxml>

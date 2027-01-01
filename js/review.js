@@ -102,13 +102,15 @@
 
 	/**
 	 * Like StatusService::version(). The Viewer may show an older version than the server has.
-	 * The Photos app knows the time only.
+	 * The Photos app knows the time only, recipients of a single shared file no upload time.
 	 */
 	function versionOf(fileInfo) {
 		const modified = fileInfo?.lastmod ?? fileInfo?.mtime
 		const seconds = typeof modified === 'number' ? NaN : Date.parse(modified) / 1000
-		return seconds ? seconds + ':' + (fileInfo.size ?? '') : ''
+		return seconds ? seconds + ':' + (fileInfo.size === undefined ? '' : fileInfo.size + ':' + (fileInfo.uploadTime || '')) : ''
 	}
+
+	const authorOf = ({ author, guest }) => author + (guest ? ' (' + t(APP, 'Guest') + ')' : '')
 
 	function el(tag, props = {}, ...children) {
 		const node = Object.assign(document.createElement(tag), props)
@@ -251,7 +253,8 @@
 				const here = visible.filter((comment) => comment.position === position)
 				const marker = el('span', {
 					className: here.every((comment) => comment.done) ? 'better-comments__done' : '',
-					title: here.map(({ author, guest, text }) => author + (guest ? ' (' + t(APP, 'Guest') + ')' : '') + ': ' + text).join('\n'),
+					// One line each, or a guest could add lines that look like comments of others
+					title: here.map((comment) => authorOf(comment) + ': ' + comment.text.replace(/\s+/g, ' ')).join('\n'),
 				})
 				marker.dataset.position = position
 				marker.addEventListener('click', () => {
@@ -294,8 +297,8 @@
 		function setReplyTo(comment) {
 			replyTo = comment
 			reply.hidden = !comment
-			replyName.textContent = comment?.author ?? ''
-			text.ariaLabel = comment ? t(APP, 'Reply to') + ' ' + comment.author : t(APP, 'Write a comment …')
+			replyName.textContent = comment ? authorOf(comment) : ''
+			text.ariaLabel = comment ? t(APP, 'Reply to') + ' ' + authorOf(comment) : t(APP, 'Write a comment …')
 			// Replies belong to the position of their comment
 			time.hidden = !timed || Boolean(comment)
 			hint.textContent = comment?.internal

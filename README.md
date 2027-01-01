@@ -28,7 +28,8 @@ sudo -u www-data php ../occ app:enable better_comments
 ```
 
 To update, delete the `better_comments` folder, unpack the new version and run `occ upgrade`.
-Comments and settings are stored in the database and stay.
+Comments and settings are stored in the database and stay, also if you remove the app.
+Decisions are deleted within a day after their file is deleted for good.
 
 ## Which files work?
 
@@ -51,7 +52,8 @@ Replies belong to a comment and are done together with it. A reply to a done com
 If the comment is deleted, its replies stay as comments of their own.
 The sidebar shows replies like any other comment, and it does not show which comments are done.
 Password protected links require the password first, and file drops never show comments.
-Guests are limited to 10 comments and 30 decisions per minute and IP address. Guest names are not verified.
+Guests are limited to 10 comments and 30 decisions per minute and IP address, and they cannot add comments to
+files that already have 1000. Guest names are not verified.
 
 ## Export
 
@@ -87,8 +89,11 @@ then off by about 4 percent.
 Everybody who can comment can also approve the file or request changes. The latest decision counts
 and the panel shows who made it and when. There is no list of earlier decisions.
 A decision belongs to the version of the file it was made for: when the content changes, the file
-has no status until somebody decides again. Nextcloud's modification time and size of the file tell
-versions apart, so renaming or locking it is fine.
+has no status until somebody decides again, also after restoring an earlier version. The time of the upload,
+the modification time and the size of the file tell versions apart, so renaming or locking it is fine.
+Files that change outside of Nextcloud, on an external storage, need a new modification time or size.
+Uploads can keep both on purpose. The browser may then still show the old content to somebody who has seen it
+before, so a decision is only as trustworthy as the people who may edit the file.
 
 ## Notifications
 
@@ -202,7 +207,12 @@ The signature proves that Nextcloud sent the request, not who the guest is.
 
 Failed deliveries are repeated by the background job after 1, 5, 25 and 125 minutes.
 Whatever no longer applies by then is dropped: deleted comments, replaced decisions, or `comment.done`
-if the comment was reopened. Receivers should use `id` to ignore duplicates.
+if the comment was reopened. Edited comments are sent with their current text.
+Receivers should use `id` to ignore duplicates.
+
+The first delivery happens while the comment or decision is saved, so receivers should answer quickly.
+Nextcloud waits up to 5 seconds for each address and follows one redirect. If an address does not answer in time,
+Nextcloud leaves it alone for a minute and sends what it missed later.
 
 Nextcloud blocks requests to local addresses. If your automation server (n8n, for example)
 runs in the same network, allow them. This applies to the whole Nextcloud server:
@@ -226,12 +236,19 @@ To run another version next to it, start a second project with the same three co
 export COMPOSE_PROJECT_NAME=bc33 PORT=8089 NEXTCLOUD_VERSION=33
 ```
 
-### Building the package
+### Releasing
 
-Set the version in `appinfo/info.xml` and `CHANGELOG.md`, commit, then:
+Set the version in `appinfo/info.xml` and `CHANGELOG.md` and push to `main`. When the tests have passed, GitHub
+Actions waits for approval, then signs the package and publishes it on GitHub and in the Nextcloud app store.
+
+This needs an environment `release` in the repository settings, limited to the branch `main` and with a required
+reviewer. Create it before you add its secrets: `APP_PRIVATE_KEY`, the private key of the app's certificate,
+and `APPSTORE_TOKEN` from <https://apps.nextcloud.com/account/token>.
+
+To build the signed package by hand from the last commit:
 
 ```bash
-git archive --prefix=better_comments/ -o better_comments.tar.gz HEAD
+.github/package.sh ~/.nextcloud/certificates/better_comments.key > better_comments.tar.gz
 ```
 
 ## License

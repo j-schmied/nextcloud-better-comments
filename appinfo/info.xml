@@ -28,7 +28,7 @@
 - Besucher öffentlicher Freigabelinks können ohne Konto kommentieren und entscheiden
 - Dateibesitzer erhalten eine Benachrichtigung über neue Kommentare und Entscheidungen
 - Webhooks: Neue und erledigte Kommentare und Entscheidungen können einen HTTP POST mit JSON auslösen]]></description>
-	<version>0.9.0</version>
+	<version>0.9.1</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author>Jannik Schmied</author>
 	<namespace>BetterComments</namespace>
@@ -40,6 +40,9 @@
 	<dependencies>
 		<nextcloud min-version="33" max-version="35"/>
 	</dependencies>
+	<background-jobs>
+		<job>OCA\BetterComments\BackgroundJob\Cleanup</job>
+	</background-jobs>
 	<activity>
 		<providers>
 			<provider>OCA\BetterComments\Activity\GuestProvider</provider>

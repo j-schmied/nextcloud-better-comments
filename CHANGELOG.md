@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.1
+
+Update soon if you use public links: a visitor could disable the comments of a file and hide the
+notifications of its owner.
+
+### Security
+
+- Comments with invalid text made the comments of a file, and the notifications of its owner, unreadable on SQLite.
+  The panel opens such files again. Delete the comment there to repair the sidebar and the activity list, too
+- A decision stayed valid if somebody with write access replaced the file and kept its modification time and size
+- Public links to a reshared folder showed comments on storages mounted inside, which the link does not include
+- Guests could hide that they are guests, or where a link goes, in the regular sidebar
+- Guests could make a text look like comments of others in exports for editors and in the tooltips of markers
+- Webhook addresses could end up in the log if a delivery could not be queued
+
+### Changed
+
+- Decisions made with earlier versions are no longer shown, because nobody can tell whether the file was replaced
+- Guests cannot add comments to files that already have 1000
+- Decisions are deleted within a day after their file is deleted for good
+- Repeated webhooks contain the current text of a comment
+- Webhooks follow one redirect only. If your address redirects more often, enter the final one
+- Webhook receivers that do not answer in time are left alone for a minute and delay other requests no longer
+
 ## 0.9.0
 
 ### Added

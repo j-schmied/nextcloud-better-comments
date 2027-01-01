@@ -16,6 +16,7 @@ use OCP\AppFramework\PublicShareController;
 use OCP\Comments\MessageTooLongException;
 use OCP\Constants;
 use OCP\Files\IRootFolder;
+use OCP\Files\Node;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\IRequest;
@@ -31,6 +32,7 @@ use OCP\Share\IShare;
  */
 class PublicReviewController extends PublicShareController {
 	private ?IShare $share = null;
+	private ?Node $node = null;
 
 	public function __construct(
 		IRequest $request,
@@ -52,9 +54,11 @@ class PublicReviewController extends PublicShareController {
 				|| ($this->share->getPermissions() & Constants::PERMISSION_READ) === 0) {
 				return false;
 			}
-			// Like public.php/dav: whoever created the link must still be allowed to share the file
+			// Like public.php/dav: whoever created the link must still be allowed to share the file.
+			// Not IShare::getNode(): in the folder of the owner it finds files that are not shared
 			foreach ($this->rootFolder->getUserFolder($this->share->getSharedBy())->getById($this->share->getNodeId()) as $node) {
 				if ($node->isReadable() && $node->isShareable()) {
+					$this->node = $node;
 					return true;
 				}
 			}
@@ -76,7 +80,7 @@ class PublicReviewController extends PublicShareController {
 	#[FrontpageRoute(verb: 'GET', url: '/s/{token}/comments')]
 	public function index(string $path): JSONResponse {
 		try {
-			$file = $this->reviewService->getMedia($this->share->getNode(), $path);
+			$file = $this->reviewService->getMedia($this->node, $path);
 		} catch (NotFoundException|NotPermittedException) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);
 		}
@@ -94,7 +98,7 @@ class PublicReviewController extends PublicShareController {
 	#[FrontpageRoute(verb: 'POST', url: '/s/{token}/comments')]
 	public function create(string $path, string $text, string $name = '', ?int $position = null, ?string $replyTo = null): JSONResponse {
 		try {
-			$file = $this->reviewService->getMedia($this->share->getNode(), $path);
+			$file = $this->reviewService->getMedia($this->node, $path);
 			$parent = $replyTo !== null ? $this->reviewService->getParent($file, $replyTo, true) : null;
 			$this->reviewService->add($file, $this->userSession->getUser(), $name, $text, $position, $parent);
 		} catch (NotFoundException|NotPermittedException) {
@@ -110,7 +114,7 @@ class PublicReviewController extends PublicShareController {
 	#[FrontpageRoute(verb: 'PUT', url: '/s/{token}/status')]
 	public function setStatus(string $path, string $status, string $version, string $name = ''): JSONResponse {
 		try {
-			$file = $this->reviewService->getMedia($this->share->getNode(), $path);
+			$file = $this->reviewService->getMedia($this->node, $path);
 			$saved = $this->statusService->set($file, $this->userSession->getUser(), $name, $status, $version);
 		} catch (NotFoundException|NotPermittedException) {
 			return new JSONResponse([], Http::STATUS_NOT_FOUND);

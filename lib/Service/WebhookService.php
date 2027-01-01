@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\BetterComments\Service;
 
+use GuzzleHttp\Exception\BadResponseException;
 use OCA\BetterComments\BackgroundJob\RetryWebhook;
 use OCP\AppFramework\Services\IAppConfig;
 use OCP\BackgroundJob\IJobList;
@@ -14,6 +15,7 @@ use Psr\Log\LoggerInterface;
 
 class WebhookService {
 	private const MAX_ATTEMPTS = 5;
+	private const PAUSE = 60;
 
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -84,13 +86,28 @@ class WebhookService {
 	}
 
 	/**
-	 * shortcut: the first attempt runs inside the request, so a dead endpoint
-	 * delays it by up to 5 s per URL. Send from a background job once that hurts.
+	 * shortcut: the first attempt runs inside the request, so a slow endpoint
+	 * delays it by 5 s, or 10 s with a redirect, and requests at the same time all
+	 * wait for it. Send from a background job once that hurts.
 	 */
 	private function trigger(array $payload): void {
 		foreach ($this->getUrls() as $url) {
-			$this->send($payload, $url, 1);
+			try {
+				$this->send($payload, $url, 1);
+			} catch (\Throwable $e) {
+				// The other endpoints can still get it
+				$this->logger->error('Could not trigger a webhook', ['exception' => $e]);
+			}
 		}
+	}
+
+	/**
+	 * Requests of guests and the background job must not wait for the same endpoint again and again
+	 *
+	 * @return array<string, int> when endpoints last did not answer in time, by hash
+	 */
+	private function getHanging(): array {
+		return array_filter($this->appConfig->getAppValueArray('webhook_hanging', lazy: true), static fn (int $time): bool => $time > time() - self::PAUSE);
 	}
 
 	/** Job arguments show up in debug logs, URLs must not */
@@ -98,7 +115,13 @@ class WebhookService {
 		return hash('sha256', $url);
 	}
 
-	public function send(array $payload, string $url, int $attempt): void {
+	public function send(array $payload, #[\SensitiveParameter] string $url, int $attempt): void {
+		// Waiting is not an attempt. After a day it has to end, also if guests keep the endpoint busy
+		if (isset($this->getHanging()[self::hash($url)]) && strtotime($payload['createdAt']) > time() - 24 * 3600) {
+			$this->schedule($payload, $url, $attempt, self::PAUSE);
+			return;
+		}
+		$start = hrtime(true);
 		try {
 			$body = json_encode($payload, JSON_THROW_ON_ERROR);
 			$headers = ['Content-Type' => 'application/json'];
@@ -111,11 +134,14 @@ class WebhookService {
 				'body' => $body,
 				'headers' => $headers,
 				// Otherwise a redirect turns the POST into a GET without content
-				'allow_redirects' => ['strict' => true],
+				'allow_redirects' => ['strict' => true, 'max' => 1],
 				'connect_timeout' => 2,
 				'timeout' => 5,
 			]);
 		} catch (\Exception $e) {
+			if (hrtime(true) - $start > 1e9 && !$e instanceof BadResponseException) {
+				$this->appConfig->setAppValueArray('webhook_hanging', [self::hash($url) => time()] + $this->getHanging(), lazy: true);
+			}
 			// Only the host: webhook URLs often contain a secret
 			$this->logger->warning('Webhook to {host} failed (attempt {attempt} of {max})', [
 				'host' => parse_url($url, PHP_URL_HOST),
@@ -125,14 +151,18 @@ class WebhookService {
 			]);
 			if ($attempt < self::MAX_ATTEMPTS) {
 				// After 1, 5, 25 and 125 minutes
-				$this->jobList->scheduleAfter(RetryWebhook::class, time() + 60 * 5 ** ($attempt - 1), [
-					// Complete, because background jobs may know neither the public address nor the storage
-					'payload' => $payload,
-					'url' => self::hash($url),
-					'attempt' => $attempt + 1,
-				]);
+				$this->schedule($payload, $url, $attempt + 1, 60 * 5 ** ($attempt - 1));
 			}
 		}
+	}
+
+	private function schedule(array $payload, #[\SensitiveParameter] string $url, int $attempt, int $delay): void {
+		$this->jobList->scheduleAfter(RetryWebhook::class, time() + $delay, [
+			// Complete, because background jobs may know neither the public address nor the storage
+			'payload' => $payload,
+			'url' => self::hash($url),
+			'attempt' => $attempt,
+		]);
 	}
 
 	private function describe(File $file): array {

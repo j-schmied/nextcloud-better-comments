@@ -39,11 +39,20 @@ class StatusService {
 	}
 
 	/**
-	 * Identifies the content. Not the etag: locking a file changes it, too. The
-	 * panel builds the same string from what the Viewer knows about the file.
+	 * Identifies the content. Not the etag: locking a file changes it, too. Uploads
+	 * choose the modification time themselves, the upload time comes from the server.
+	 * The panel builds the same string from what the Viewer knows about the file.
+	 *
+	 * @return string empty if the file does not exist any more
 	 */
 	public function version(File $file): string {
-		return $file->getMTime() . ':' . $file->getSize();
+		return $this->versionOf($file->getId());
+	}
+
+	/** Not from the File: if a single file is shared, it has no upload time for the recipients */
+	private function versionOf(int $fileId): string {
+		$file = $this->fileAccess->getByFileId($fileId);
+		return $file !== null ? $file->getMTime() . ':' . $file->getUnencryptedSize() . ':' . (int)$file->getUploadTime() : '';
 	}
 
 	/**
@@ -55,9 +64,6 @@ class StatusService {
 	}
 
 	/**
-	 * shortcut: rows of deleted files stay. Ids are never reused, so clean them
-	 * up only if the table ever gets large.
-	 *
 	 * @param string $version the version the author has seen
 	 * @return bool false if the file has changed since
 	 * @throws \InvalidArgumentException if the status is unknown or the guest name is missing
@@ -67,7 +73,7 @@ class StatusService {
 		if ($guest === '' || !in_array($status, [self::APPROVED, self::CHANGES_REQUESTED], true)) {
 			throw new \InvalidArgumentException('Name must not be empty and status must be known');
 		}
-		if ($this->version($file) !== $version) {
+		if ($version === '' || $this->version($file) !== $version) {
 			return false;
 		}
 		if (($this->find($file)['status'] ?? null) === $status) {
@@ -108,8 +114,7 @@ class StatusService {
 	/** For background jobs, which may not have access to the file */
 	public function isCurrent(string $decisionId): bool {
 		$row = $this->select('decision_id', $decisionId, IQueryBuilder::PARAM_STR);
-		$file = $row !== null ? $this->fileAccess->getByFileId((int)$row['file_id']) : null;
-		return $file !== null && $row['version'] === $file->getMTime() . ':' . $file->getUnencryptedSize();
+		return $row !== null && $row['version'] === $this->versionOf((int)$row['file_id']);
 	}
 
 	/** Keeps the decision, but not who made it */

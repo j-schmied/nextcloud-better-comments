@@ -28,6 +28,8 @@ use Psr\Log\LoggerInterface;
  */
 class ReviewService {
 	private const MAX_POSITION = 999 * 3600;
+	/** Per file, so that strangers cannot make a file's comments too large to load */
+	private const MAX_FOR_GUESTS = 1000;
 	private const DONE_TABLE = 'better_comments_done';
 	private const REPLY_KEY = 'better_comments_reply_to';
 
@@ -105,14 +107,18 @@ class ReviewService {
 	}
 
 	/**
-	 * @throws \InvalidArgumentException if text or guest name is missing
+	 * @throws \InvalidArgumentException if text or guest name is missing, or the file has too many comments for guests
 	 * @throws \OCP\Comments\MessageTooLongException
 	 */
 	public function add(File $file, ?IUser $author, string $guestName, string $text, ?int $position, ?IComment $parent = null): void {
-		$text = trim($text);
+		// Without control characters, which would make the response of Nextcloud's comments API invalid. Empty if it is no valid UTF-8
+		$text = trim((string)preg_replace('/[^\P{Cc}\t\n\r]|[\x{FFFE}\x{FFFF}]/u', '', $text));
 		$guest = $author === null ? $this->cleanName($guestName) : null;
 		if ($text === '' || $guest === '') {
 			throw new \InvalidArgumentException('Name and comment must not be empty');
+		}
+		if ($guest !== null && $this->commentsManager->getNumberOfCommentsForObject('files', (string)$file->getId()) >= self::MAX_FOR_GUESTS) {
+			throw new \InvalidArgumentException('Too many comments');
 		}
 		$position = match (true) {
 			$parent !== null => $this->describe($parent, $file)['position'],
@@ -165,9 +171,14 @@ class ReviewService {
 		);
 	}
 
-	/** Guest names are free text. An empty result means there is no usable name */
+	/**
+	 * Guest names are free text. An empty result means there is no usable name.
+	 * Invisible characters could push the word "guest" out of sight, and the native
+	 * sidebar renders Markdown, where links, HTML and code could hide it.
+	 */
 	public function cleanName(string $name): string {
-		return mb_substr(trim((string)preg_replace('/[\s\p{C}]+/u', ' ', $name)), 0, 64);
+		$invisible = '\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2800}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{1D159}\x{E0100}-\x{E01EF}';
+		return mb_substr(trim((string)preg_replace('/[\s\p{C}\[\]<`~' . $invisible . ']+/u', ' ', $name)), 0, 64);
 	}
 
 	/**
@@ -191,8 +202,8 @@ class ReviewService {
 	/**
 	 * Replies are done with their comment, and stay so if it is deleted.
 	 *
-	 * shortcut: rows of deleted comments stay, two numbers each. Ids are never
-	 * reused, so clean them up only if the table ever gets large.
+	 * shortcut: rows of deleted comments stay as long as the file, two numbers each.
+	 * Ids are never reused, so clean them up only if the table ever gets large.
 	 *
 	 * @param ?string $guest name of the guest if there is no account
 	 */
@@ -252,7 +263,7 @@ class ReviewService {
 	 */
 	public function describe(IComment $comment, File $file): array {
 		$guest = $this->guestName($comment);
-		$parsed = Message::parse($comment->getMessage(), $guest, $this->isTimed($file));
+		$parsed = $this->parse($comment, $this->isTimed($file));
 		return [
 			'id' => $comment->getId(),
 			'author' => $guest ?? ($comment->getActorType() === ICommentsManager::DELETED_USER
@@ -265,6 +276,13 @@ class ReviewService {
 			'createdAt' => $comment->getCreationDateTime()->format(\DateTimeInterface::ATOM),
 			'replyTo' => $this->replyTo($comment),
 		];
+	}
+
+	/**
+	 * @return array{text: string, position: ?int}
+	 */
+	public function parse(IComment $comment, bool $timed): array {
+		return Message::parse($comment->getMessage(), $this->guestName($comment), $timed);
 	}
 
 	private function find(string $id): ?IComment {

@@ -57,7 +57,7 @@ class Browser:
     def token(self):
         return json.loads(http_call("GET", BASE + "/csrftoken", opener=self.opener)[1])["token"]
 
-    def form(self, path, **fields):
+    def form(self, path, /, **fields):
         body = urllib.parse.urlencode({"requesttoken": self.token(), **fields}).encode()
         return http_call("POST", BASE + path, body, {"Content-Type": "application/x-www-form-urlencoded",
                                                       "Origin": HOST}, self.opener)
@@ -193,6 +193,8 @@ folder = share(f"/{RUN}")
 check("guest sees review comments only", [c["text"] for c in guest.call("GET", f"/s/{folder}" + query("/clip.mp4"))[1]["comments"]], ["Logo missing"])
 check("guest needs a name", guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": "hi", "position": 5})[0], 400)
 check("guest comments", guest.call("POST", f"/s/{folder}/comments", {"path": "/song.mp3", "text": "Too loud", "name": "Jane\nDoe", "position": 3661})[0], 201)
+check("text has to be valid", guest.form(f"{APP}/s/{folder}/comments", path="/song.mp3", text=b"x\xff", name="x")[0], 400)
+check("guest names need visible characters", guest.call("POST", f"/s/{folder}/comments", {"path": "/song.mp3", "text": "x", "name": "\u3164[]<`~\u2800"})[0], 400)
 check("owner is notified", notifications(), [(f"Jane Doe (guest) commented on {RUN}/song.mp3", "[1:01:01] Too loud")])
 comment = guest.call("GET", f"/s/{folder}" + query("/song.mp3"))[1]["comments"][0]
 check("still notified", len(notifications()), 1)
@@ -218,6 +220,14 @@ def api(method, path, body, user="admin", password="admin"):
 internal = api("POST", "", {"path": f"/{RUN}", "shareType": 0, "shareWith": RUN, "permissions": 31})
 reshare = api("POST", "", {"path": f"/{RUN}", "shareType": 3}, RUN, PASSWORD)["token"]
 check("reshared link", guest.call("GET", f"/s/{reshare}" + query("/clip.mp4"))[0], 200)
+if "files_external" in occ("app:list", "--enabled"):
+    docker("sh", "-c", f"mkdir /tmp/{RUN} && echo x > /tmp/{RUN}/mounted.mp4")
+    mount = occ("files_external:create", f"/{RUN}/ext", "local", "null::null", "-c", f"datadir=/tmp/{RUN}", "--output=json").strip()
+    mounted = "/ext/mounted.mp4"
+    check("storage inside the folder", (admin.call("GET", query(f"/{RUN}{mounted}"))[0], guest.call("GET", f"/s/{folder}" + query(mounted))[0]), (200, 200))
+    occ("files_external:applicable", mount, "--add-user=admin")
+    check("is not part of a reshared link", (other.call("GET", query(f"/{RUN}{mounted}"))[0], guest.call("GET", f"/s/{reshare}" + query(mounted))[0]), (404, 404))
+    occ("files_external:delete", "--yes", mount)
 api("PUT", "/" + internal["id"], {"permissions": 1})
 check("link without reshare permission", guest.call("GET", f"/s/{reshare}" + query("/clip.mp4"))[0], 404)
 api("DELETE", "/" + internal["id"], None)
@@ -326,6 +336,53 @@ check("owner decides without a notification", (decide(admin, SONG, "changes_requ
 http_call("MOVE", f"{HOST}/remote.php/dav/files/admin{SONG}", headers={"Authorization": ADMIN, "Destination": f"{HOST}/remote.php/dav/files/admin/{RUN}/renamed.mp3"})
 check("renaming keeps the status", status(admin, f"/{RUN}/renamed.mp3"), ("changes_requested", "admin", False))
 
+def replace(name, content, modified):
+    # Upload times have a resolution of one second
+    time.sleep(1.1)
+    check("replace " + name, http_call("PUT", f"{HOST}/remote.php/dav/files/admin/{RUN}/{name}", content, {"Authorization": ADMIN, "X-OC-Mtime": modified})[0] in (201, 204), True)
+
+
+replace("same.mp4", b"bad ", "1700000000")
+replace("same.mp4", b"good", "1700000000")
+same = f"/{RUN}/same.mp4"
+outdated = admin.call("GET", query(same))[1]["version"]
+decide(admin, same, "approved")
+check("status before the file is replaced", status(admin, same), ("approved", "admin", False))
+replace("same.mp4", b"evil", "1700000000")
+check("new content with the old time and size has no status", status(admin, same), None)
+check("and cannot be approved unseen", decide(admin, same, "approved", outdated), 409)
+time.sleep(1.1)
+decide(admin, same, "approved")
+def rename(old, new):
+    return http_call("MOVE", f"{HOST}/remote.php/dav/files/admin/{RUN}/{old}", headers={"Authorization": ADMIN, "Destination": f"{HOST}/remote.php/dav/files/admin/{RUN}/{new}"})[0]
+
+
+def bulk(path, content):
+    body = (f"--x\r\nX-File-Path: {path}\r\nX-File-Mtime: 1700000000\r\nX-File-MD5: {hashlib.md5(content).hexdigest()}\r\n"
+            f"Content-Length: {len(content)}\r\n\r\n").encode() + content + b"\r\n--x--\r\n"
+    return http_call("POST", HOST + "/remote.php/dav/bulk", body, {"Authorization": ADMIN, "Content-Type": "multipart/related; boundary=x"})[0]
+
+
+check("bulk upload", bulk(same, b"bulk"), 200)
+check("has no status either", status(admin, same), None)
+time.sleep(1.1)
+decide(admin, same, "approved")
+check("replaced under another name", (rename("same.mp4", "same.txt"), bulk(f"/{RUN}/same.txt", b"name"), rename("same.txt", "same.mp4")), (201, 200, 201))
+check("has no status, too", status(admin, same), None)
+time.sleep(1.1)
+outdated = admin.call("GET", query(same))[1]["version"]
+decide(admin, same, "approved")
+same_id = re.search(rb"fileid>(\d+)<", http_call("PROPFIND", f"{HOST}/remote.php/dav/files/admin{same}",
+    b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>',
+    {"Authorization": ADMIN, "Content-Type": "application/xml"})[1])[1].decode()
+check("restoring a version", http_call("MOVE", f"{HOST}/remote.php/dav/versions/admin/versions/{same_id}/1700000000",
+      headers={"Authorization": ADMIN, "Destination": f"{HOST}/remote.php/dav/versions/admin/restore/target"})[0] in (201, 204), True)
+check("a restored version has no status", status(admin, same), None)
+check("and cannot be approved unseen, either", decide(admin, same, "approved", outdated), 409)
+received_file = api("POST", "", {"path": same, "shareType": 0, "shareWith": RUN, "permissions": 1})
+decide(other, received_file["file_target"], "approved")
+check("recipients of a single file and its owner see the same status", (status(other, received_file["file_target"]), status(admin, same)), (("approved", RUN, False),) * 2)
+
 if "files_lock" in occ("app:list", "--enabled"):
     lock = f"{HOST}/ocs/v2.php/apps/files_lock/lock/{file_id}"
     decide(admin, clip, "approved")
@@ -349,7 +406,7 @@ for item in (editable, readonly):
 
 # Webhooks
 REPLIES = ["Cuts too fast", "Which ones?", "this one", "Will fix", "Secret", f"Fixed, @{RUN}", "Really", "Thanks", "Second"]
-decisions = [hook for hook in received() if hook["event"].startswith("file.") and hook["fileName"] != "clip.mp4"]
+decisions = [hook for hook in received() if hook["event"].startswith("file.") and hook["fileName"] not in ("clip.mp4", "same.mp4")]
 check("one webhook per decision", [(hook["event"], hook["author"], hook["guest"], hook["fileName"]) for hook in decisions],
       [("file.changes_requested", "Jane Doe", True, "song.mp3"), ("file.approved", "Jane Doe", True, "song.mp3"),
        ("file.approved", RUN, False, "photo.png"), ("file.changes_requested", "admin", False, "song.mp3")])
@@ -370,17 +427,36 @@ check("webhooks name the comment of a reply", (hook["replyTo"], hooks["Which one
 check("webhook link", hooks["internal"]["fileUrl"].endswith(f"/f/{file_id}"), True)
 queued = sorted(retries() - queued, key=int)
 check("failed deliveries are queued", len(queued), len(received()))
+# Comments can change until the delivery is repeated
+slow = next(c["id"] for c in admin.call("GET", query(clip))[1]["comments"] if c["text"] == "Cuts too fast")
+http_call("PROPPATCH", f"{HOST}/remote.php/dav/comments/files/{file_id}/{slow}",
+          b'<d:propertyupdate xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:set><d:prop><oc:message>[0:07] Changed</oc:message></d:prop></d:set></d:propertyupdate>',
+          {"Authorization": ADMIN, "Content-Type": "application/xml"})
+hooks["Cuts too fast"] = {**hooks["Cuts too fast"], "comment": "Changed", "position": "00:07", "positionSeconds": 7}
 docker("sh", "-c", "sed 's#/tmp/hooks#/tmp/retried#' /tmp/hook.php > /tmp/retry.php; rm -f /tmp/retried")
 docker("sh", "-c", "php -S 127.0.0.1:9998 /tmp/retry.php || true", detach=True)
 for job in queued:
     occ("background-job:execute", "--force-execute", job)
 retried = [hook for hook in received("retried")
-           if hook["event"].startswith("comment.") or hook["fileName"] != "clip.mp4"]
+           if hook["event"].startswith("comment.") or hook["fileName"] not in ("clip.mp4", "same.mp4")]
 # "Logo missing", "Which one?" and "Too loud" were deleted above, the first two decisions were for an old version, all others except "[1:05] nice" are open again
-check("retry sends the same content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *(hooks[text] for text in REPLIES), *decisions[2:], *(hook for hook in changes if (hook["event"] == "comment.done") == (hook["comment"] == "[1:05] nice") and hook["comment"] != "Logo missing")), key=lambda h: h["id"]))
+check("retry sends the current content", sorted(retried, key=lambda h: h["id"]), sorted((hooks["[1:05] nice"], hooks["internal"], hooks["Mine"], hooks["Please check, @admin"], *(hooks[text] for text in REPLIES), *decisions[2:], *(hook for hook in changes if (hook["event"] == "comment.done") == (hook["comment"] == "[1:05] nice") and hook["comment"] != "Logo missing")), key=lambda h: h["id"]))
 signed = deliveries() + deliveries("retried")
 check("every webhook has an id of its own", len({hook["id"] for hook in received()}), len(received()))
 check("webhooks are signed", [given for given, _ in signed], [signature(body) for _, body in signed])
+docker("sh", "-c", "echo '<?php sleep(8);' > /tmp/hang.php")
+docker("sh", "-c", "php -S 127.0.0.1:9997 /tmp/hang.php || true", detach=True)
+time.sleep(1)
+save_setting("webhook_urls", "http://127.0.0.1:9997/")
+seconds = []
+for _ in range(2):
+    start = time.time()
+    admin.call("POST", "/comments", {"path": PHOTO, "text": "slow"})
+    seconds.append(time.time() - start)
+check("only the first request waits for a receiver that hangs", (seconds[0] > 4, seconds[1] < 3), (True, True))
+jobs = [json.loads(job["argument"]) for job in json.loads(occ("background-job:list", "--class", JOB, "--limit=5000", "--output=json"))]
+check("waiting is not an attempt", sorted(job["attempt"] for job in jobs if job["payload"].get("comment") == "slow"), [1, 2])
+save_setting("webhook_urls", URLS)
 config = occ("config:list", "better_comments")
 check("webhook URLs and secret are hidden", ("127.0.0.1" in config, "s3cret" in config), (False, False))
 save_setting("webhook_secret", "")
@@ -389,6 +465,18 @@ save_setting("webhook_secret", "")
 occ("user:delete", RUN)
 add_account()
 check("decisions of deleted accounts are anonymous", status(admin, PHOTO), ("approved", "Deleted account", False))
+
+# Names of guests go with the file
+def leftovers():
+    return int(docker("php", "-r", 'echo (new PDO("sqlite:data/nextcloud.db"))->query("SELECT COUNT(*) FROM oc_better_comments_status WHERE file_id NOT IN (SELECT fileid FROM oc_filecache)")->fetchColumn();'))
+
+
+cleanup = json.loads(occ("background-job:list", "--class", JOB.replace("RetryWebhook", "Cleanup"), "--output=json"))
+occ("background-job:execute", "--force-execute", cleanup[0]["id"])
+http_call("DELETE", f"{HOST}/remote.php/dav/files/admin/{RUN}/renamed.mp3", headers={"Authorization": ADMIN, "X-NC-Skip-Trashbin": "true"})
+before = leftovers()
+occ("background-job:execute", "--force-execute", cleanup[0]["id"])
+check("decisions go with the file", (before, leftovers(), status(admin, PHOTO)), (1, 0, ("approved", "Deleted account", False)))
 
 # Rate limit last, it blocks this address for a minute
 statuses = [guest.call("POST", f"/s/{folder}/comments", {"path": "/clip.mp4", "text": str(i), "name": "Spam"})[0] for i in range(12)]
@@ -405,5 +493,5 @@ admin.call("GET", query(clip))
 check("opening the file clears all", notifications(), [])
 
 occ("config:app:delete", "better_comments", "webhook_urls")
-docker("pkill", "-f", "127.0.0.1:999[89]")
+docker("pkill", "-f", "127.0.0.1:999[789]")
 print("all ok")
